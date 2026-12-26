@@ -443,3 +443,17 @@ time{font-weight:600;color:var(--text)}
   .qIntro summary{font-size:13px!important}
   .qIntro details[open]{padding-bottom:6px}
 }
+
+.epPanel{width:100%;margin-top:5px;border-top:1px solid var(--line);padding-top:10px}
+.epPanel>b,.epPanel .row>b{color:var(--text);font-size:15px}
+.epPanel .epCount{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+.epPanel>a.btn{margin:8px 0 3px;width:100%;min-height:44px}
+.epPanel .epResult{color:var(--good);padding:8px 0}
+.epPanel .epResult.warn{color:var(--warn)}
+.epSetup{margin-top:5px}
+.epSetup p{font-size:14px;line-height:1.45}
+.epSetup ol{margin:8px 0 10px 24px;font-size:14px;line-height:1.5;color:var(--dim)}
+.epSetup li+li{margin-top:4px}
+.epSetup>button{margin-top:10px;min-height:44px;width:100%;font-size:14px}
+.epSetup textarea{margin-top:5px;width:100%;font:13px monospace;word-break:break-all;resize:vertical}
+.epSetup details>summary{font-size:13px;color:var(--dim);cursor:pointer;margin-top:8px}

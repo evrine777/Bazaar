@@ -332,7 +332,7 @@ function quote(a,key) {
   const saved=!v && priceNumber(local?.tc) && local.end===a.end_utc &&
     local.name===a.name && Number.isFinite(Date.parse(local.at)) && Date.parse(local.at)<=Date.now()+60000;
   const bounds=priceNumber(source.low) && priceNumber(source.high) && source.low<source.high;
-  return {tc:saved?local.tc:v, saved:!!saved, access:source.access,
+  return {tc:saved?local.tc:v, saved:!!saved, synced:!!saved && local.method==="sync", access:source.access,
     low:bounds?source.low:null, high:bounds?source.high:null,
     label:key==="exiva" && Object.hasOwn(exivaLabels,source.label)?exivaLabels[source.label]:"",
     at:saved?local.at:source.at};
@@ -351,6 +351,7 @@ function quoteText(q,short=false) {
 }
 function quoteNote(q,key,a) {
   if(key==="own") return q.tc?esc(a.confidence || "Wycena"):"Brak wyceny";
+  if(q.synced) return "Sync "+when(q.at);
   if(q.saved) return "Zapis lokalny";
   if(q.previous) return "Sprawdzono "+day(q.at).slice(0,5);
   if(q.label) return esc(q.label);
@@ -382,7 +383,7 @@ function quoteIntro() {
     <details class="fold"><summary>Jak czytać ceny?</summary>
       <p>Pod naszą kwotą widać pewność wyceny. Exiva Trade podaje kwotę lub przedział oraz własną ocenę ceny aukcji. Naciśnij nazwę portalu, żeby sprawdzić szczegóły. Dokładna wycena może wymagać konta w Exiva lub Exevo Pro.</p>
       <p>„Brak danych” oznacza brak odczytu. Kwotę widoczną po zalogowaniu możesz wkleić prywatnie w szczegółach postaci.</p>
-    </details>${bulkForm()}</section>`;
+    </details>${exevoSetup()}${bulkForm()}</section>`;
 }
 function quoteDetail(a) {
   const sources=Object.entries(QUOTES).map(([key,title])=>{
@@ -393,7 +394,8 @@ function quoteDetail(a) {
     if(!q.tc && q.low) notes.push("Przedział");
     if(self && q.tc) notes.push(esc(a.confidence || "Model własny"));
     if(q.label) notes.push(esc(q.label));
-    if(q.saved) notes.push("Zapis lokalny");
+    if(q.synced) notes.push("Sync z Exevo");
+    else if(q.saved) notes.push("Zapis lokalny");
     else if(q.previous) notes.push("Ostatni odczyt");
     else if(q.access==="account") notes.push("Dokładna cena po zalogowaniu");
     else if(q.access==="plan") notes.push("Kwota w płatnym planie");
@@ -434,6 +436,182 @@ function exevoListPage(page) {
   const c=DATA.criteria;
   return `https://www.exevopan.com/?vocation=1&skillKey=sword&minLevel=${Number(c.level_from)}&minSkill=${Number(c.min_sword)}&maxLevel=${Number(c.level_to)}&currentPage=${page}`;
 }
+/* This function runs only as a user-invoked browser bookmark on Exevo Pan.
+   It reads rendered cards and uses the ordinary Next page button. */
+async function captureExevo(target) {
+  const validHost=/^(www\.)?exevopan\.com$/i;
+  if(!validHost.test(location.hostname) || !/^\/(?:[a-z]{2}\/?)?$/i.test(location.pathname)){
+    alert("Otwórz listę aukcji Exevo Pan z dashboardu i uruchom zakładkę na tej stronie.");return;
+  }
+  if(document.getElementById("bh-exevo-sync-progress")) return;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const output=new Map(), conflict=new Set(), visited=new Set();
+  const status=document.createElement("div");
+  status.id="bh-exevo-sync-progress";
+  status.setAttribute("role","status");
+  status.style.cssText="position:fixed;top:10px;left:8px;right:8px;z-index:2147483647;padding:12px;background:#172a3d;color:white;border:1px solid #8ac5ff;border-radius:8px;font:14px system-ui;text-align:center";
+  document.body.appendChild(status);
+  function cardPage() {
+    const ids=[], prices=[];
+    for(const card of document.querySelectorAll("article")){
+      if(!card.getClientRects().length) continue;
+      const found=new Set();
+      for(const a of card.querySelectorAll("a[href]")){
+        try{
+          const u=new URL(a.href);
+          const id=u.searchParams.get("auctionid");
+          if(/^(www\.)?tibia\.com$/i.test(u.hostname) && u.pathname.startsWith("/charactertrade/") &&
+             /^[1-9]\d{0,11}$/.test(id||"")) found.add(Number(id));
+        }catch{}
+      }
+      if(found.size!==1) continue;
+      const id=[...found][0];
+      ids.push(id);
+      const lines=card.innerText.split(/\n/).map(x=>x.replace(/\s+/g," ").trim()).filter(Boolean);
+      for(let i=0;i<lines.length;i++){
+        const label=lines[i].match(/^(?:Estimated price|Szacowana cena|Szacunkowa cena|Szacowana wartość|Wycena):\s*(.*)$/i);
+        if(!label) continue;
+        const raw=(label[1]||lines[i+1]||"").replace(/\s*TC$/i,"").trim();
+        if(/^(?:[1-9]\d{0,8}|[1-9]\d{0,2}([ ,\.])\d{3}(?:\1\d{3})?)$/.test(raw)){
+          prices.push([id,Number(raw.replace(/[ ,\.]/g,""))]);
+        }
+        break;
+      }
+    }
+    return {key:[...new Set(ids)].sort((a,b)=>a-b).join(","),count:new Set(ids).size,prices};
+  }
+  let pages=0,partial=Number(new URL(location.href).searchParams.get("currentPage")||1)>1;
+  try{
+    let page=cardPage();
+    if(!page.count){alert("Brak widocznych kart aukcji. Poczekaj na załadowanie listy, zaloguj się i spróbuj ponownie.");return;}
+    while(pages<8){
+      if(!page.key || visited.has(page.key)){partial=true;break;}
+      visited.add(page.key);pages++;
+      for(const [id,tc] of page.prices){
+        if(output.has(id) && output.get(id)!==tc) conflict.add(id);
+        output.set(id,tc);
+      }
+      status.textContent="Bazaar Hunter: strona "+pages+" · wyceny "+output.size;
+      const next=[...document.querySelectorAll("button[aria-label]")].find(b=>
+        /^(Go to next page|Next page|Przejdź do następnej strony|Następna strona)$/i.test(b.getAttribute("aria-label")||"") &&
+        b.getClientRects().length);
+      // The English site has an explicit, disabled Next button on the last page.
+      if(!next){partial=true;break;}
+      if(next.disabled || next.getAttribute("aria-disabled")==="true") break;
+      if(pages>=8){partial=true;break;}
+      await sleep(2200);
+      next.click();
+      let changed=null;
+      for(let tries=0;tries<20;tries++){
+        await sleep(500);
+        const curr=cardPage();
+        if(curr.count && curr.key!==page.key && !visited.has(curr.key)){
+          changed=curr;break;
+        }
+      }
+      if(!changed){partial=true;break;}
+      await sleep(1000);
+      const stable=cardPage();
+      if(stable.key!==changed.key){partial=true;break;}
+      page=stable;
+    }
+    for(const id of conflict) output.delete(id);
+    const entries=[...output.entries()].slice(0,200);
+    if(!entries.length){
+      alert("Nie znaleziono widocznych cen Estimated price. Sprawdź zalogowanie PRO i wybierz język angielski.");
+      return;
+    }
+    // Fragment stays in the destination browser. No cookies, account identifiers or
+    // paid quotes are transmitted to GitHub or to a network API.
+    const dest=new URL(target);
+    dest.hash="ep-sync="+encodeURIComponent(JSON.stringify({v:1,t:Date.now(),pages,partial,entries}));
+    location.assign(dest.href);
+  }catch{
+    alert("Synchronizacja nie powiodła się. Sprawdź, czy lista i ceny są widoczne.");
+  }finally{status.remove();}
+}
+
+function bookmarkCode() {
+  // Put the function call INSIDE void so JavaScript URLs always have undefined as
+  // the completion result. Preserve newlines and URL-encode the executable body.
+  const address=new URL(location.href);
+  address.hash="";address.search="";
+  return "javascript:"+encodeURIComponent("void ("+captureExevo.toString()+")("+JSON.stringify(address.href)+")");
+}
+let pendingExevo=null, syncFeedback=null;
+function decodeExevoFragment(hash,now=Date.now()) {
+  try{
+    if(!hash.startsWith("#ep-sync=") || hash.length>16000) return null;
+    const o=JSON.parse(decodeURIComponent(hash.slice(9)));
+    if(o.v!==1 || !Number.isSafeInteger(o.t) || o.t>now+60000 || now-o.t>30*60000 ||
+       !Number.isInteger(o.pages) || o.pages<1 || o.pages>8 || !Array.isArray(o.entries) ||
+       o.entries.length<1 || o.entries.length>200 || typeof o.partial!=="boolean") return null;
+    const values=new Map();
+    for(const pair of o.entries){
+      if(!Array.isArray(pair) || pair.length!==2) return null;
+      const [id,tc]=pair;
+      if(!Number.isSafeInteger(id)||id<1||id>=1e12||!priceNumber(tc)||tc>999999999||values.has(id)) return null;
+      values.set(id,tc);
+    }
+    return {t:o.t,pages:o.pages,partial:o.partial,values};
+  }catch{return null;}
+}
+function takeExevoFragment(){
+  if(!location.hash.startsWith("#ep-sync=")) return;
+  pendingExevo=decodeExevoFragment(location.hash);
+  history.replaceState(null,"","#wyceny");
+  syncFeedback=pendingExevo?{text:"Dopasowuję wyceny do aktualnych aukcji…"}:{error:true,text:"Import wygasł lub ma nieprawidłowy format. Uruchom synchronizację ponownie."};
+}
+function syncEntries(payload,rows,existing) {
+  const next={...existing};
+  const at=new Date(payload.t).toISOString();
+  let matched=0,saved=0;
+  for(const a of rows){
+    const value=payload.values.get(a.id);
+    if(!value) continue;
+    matched++;
+    if(!a.exevo_quote?.access && priceNumber(a.exevo_quote?.tc)) continue;
+    const key=quoteKey(a,"exevo");
+    if(next[key] && Date.parse(next[key].at)>payload.t) continue;
+    next[key]={tc:value,name:a.name,at,end:a.end_utc,method:"sync"};
+    saved++;
+  }
+  return {next,matched,saved};
+}
+function finishExevo(){
+  if(!pendingExevo || !DATA) return false;
+  const p=pendingExevo;
+  pendingExevo=null;
+  const {next,matched,saved}=syncEntries(p,baseRows(),imported);
+  if(!matched){
+    syncFeedback={error:true,text:"Brak pasujących aktywnych aukcji. Odśwież listę i ponów synchronizację."};return true;
+  }
+  try{
+    localStorage.setItem("bh.portalPrices",JSON.stringify(next));
+    for(const key of Object.keys(imported)) delete imported[key];
+    Object.assign(imported,next);
+    syncFeedback={text:`Exevo Pan · dopasowano ${matched} z ${p.values.size} cen, zapisano ${saved}. Strony ${p.pages}.${p.partial?" Odczyt częściowy.":""}`};
+  }catch{syncFeedback={error:true,text:"Przeglądarka zablokowała zapis. Włącz pamięć lokalną i spróbuj ponownie."};}
+  return true;
+}
+function exevoSetup(){
+  const rows=baseRows(), available=rows.filter(a=>quote(a,"exevo").tc).length;
+  return `<section class="epPanel">
+    <div class="row between"><b>Exevo Pan PRO</b><span class="epCount">${available} / ${rows.length} wycen</span></div>
+    ${syncFeedback?`<p role="status" class="epResult ${syncFeedback.error?"warn":"good"}">${esc(syncFeedback.text)}</p>`:""}
+    <a class="btn primary" href="${esc(exevoListPage(1))}" ${outside}>Otwórz listę Exevo PRO</a>
+    <details class="fold epSetup"><summary>Połącz raz · zakładka synchronizacji</summary>
+      <p>Zakładka odczyta ceny widoczne na zalogowanej stronie. Przejdzie kolejne strony listy (maks. 8) i wróci z wycenami do panelu.</p>
+      <button data-ep-copy>Skopiuj kod zakładki</button>
+      <p id="ep-copy-status" role="status"></p>
+      <ol><li>Dodaj tę stronę do zakładek Safari z nazwą „Sync Exevo”.</li><li>Edytuj dodaną zakładkę i podmień całe pole adresu na skopiowany kod.</li><li>Otwórz listę Exevo PRO powyżej, zaloguj się i wybierz język angielski.</li><li>Będąc na liście, otwórz zakładkę „Sync Exevo”.</li></ol>
+      <details><summary>Pokaż kod (ręczne kopiowanie)</summary><textarea data-ep-code readonly rows="3">${esc(bookmarkCode())}</textarea></details>
+      <p>Używaj tego samego Safari do wycen i dashboardu. Zapis cen jest lokalny. Synchronizacja działa po uruchomieniu zakładki, bez pracy w tle.</p>
+    </details>
+  </section>`;
+}
+
+
 function bulkForm() {
   const pages=Array.from({length:Math.max(1,Math.ceil(baseRows().length/10))},(_,i)=>
     `<a href="${exevoListPage(i+1)}" ${outside}>Strona ${i+1} ↗</a>`).join(" ");
@@ -965,6 +1143,16 @@ view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
+  if ("epCopy" in d) {
+    const field=$("[data-ep-code]"), message=$("#ep-copy-status");
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(bookmarkCode()).then(()=>{message.textContent="Kod skopiowany. Wklej go w pole adresu zakładki Safari.";},
+        ()=>{field.closest("details").open=true;field.focus();field.select();message.textContent="Zaznaczyłem kod. Skopiuj go ręcznie.";});
+    }else{
+      field.closest("details").open=true;field.focus();field.select();message.textContent="Zaznaczyłem kod. Skopiuj go ręcznie.";
+    }
+    return;
+  }
   if (d.layout) {
     ui.compact=d.layout==="list"; save_("compact",ui.compact);
     if(location.hash==="#wyceny"){location.hash="ranking";return;}
@@ -1042,6 +1230,7 @@ view.addEventListener("click", e=>{
  if(a){lastId=Number(a.hash.slice(3));if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny"].includes(location.hash)?location.hash.slice(1):"ranking";}
 });
 addEventListener("hashchange", e=>{
+  if(location.hash.startsWith("#ep-sync=")){takeExevoFragment();refresh();}
   render();
   const back=new URL(e.oldURL).hash.startsWith("#a/") && (!location.hash||location.hash==="#"+ui.returnTo);
   const target=back && lastId && view.querySelector('[data-aid="'+lastId+'"]');
@@ -1061,7 +1250,7 @@ function updateClocks() {
     t.classList.toggle("warn",ms<=86400000);
     if(ms<=0) expired=true;
   }
-  if (!typing && !view.querySelector(".qEdit[open],.qImport[open]") && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
+  if (!typing && !view.querySelector(".qEdit[open],.qImport[open],.epSetup[open]") && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
   else header();
 }
 function timingKey() {
@@ -1072,7 +1261,7 @@ let running=null;
 async function refresh() {
   if (!running) running=loadData().finally(()=>{running=null});
   await running;
-  if (!DATA || !view.dataset.scan) render();
+  if (finishExevo() || !DATA || !view.dataset.scan) render();
   else updateClocks();
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) {updateClocks();refresh();} });
@@ -1085,6 +1274,7 @@ $("#reload").addEventListener("click", async e => {
   try { await refresh(); } finally { b.disabled = false; b.textContent = "Odśwież"; }
 });
 async function boot() {
+  takeExevoFragment();
   const saved = load_("lastScan", null);
   if (validScan(saved)) DATA=saved;
   if (document.querySelector("meta[name=repository]")) {

@@ -9,10 +9,10 @@ const noop = () => {};
 const view = {addEventListener:noop};
 const ctx = vm.createContext({
   document:{querySelector:()=>view,addEventListener:noop},
-  location:{hostname:"localhost", hash:""},
+  location:{hostname:"localhost", href:"http://localhost/", hash:""},
   innerWidth:393, addEventListener:noop, setInterval:noop,
   input:process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2], "utf8")) : null,
-  assert, console
+  assert, console, URL
 });
 vm.runInContext(source.replace(/boot\(\);\s*$/, ""),ctx);
 vm.runInContext(`
@@ -81,6 +81,21 @@ assert(quoteDetail(listing).includes("względem naszej"));
 assert.equal(bidLimit(listing),before);
 assert.equal(JSON.stringify(listing),baseline);
 delete imported["1.exevo"];
+const payload={v:1,t:Date.now(),pages:2,partial:false,entries:[[1,19000],[999,15000]]};
+const hash="#ep-sync="+encodeURIComponent(JSON.stringify(payload));
+const decoded=decodeExevoFragment(hash);
+assert.equal(decoded.values.get(1),19000);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...payload,t:Date.now()-1900000}))),null);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...payload,entries:[[1,19000],[1,1]]}))),null);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...payload,entries:[[1,"19000"]]}))),null);
+const synced=syncEntries(decoded,[listing],{});
+assert.equal(synced.matched,1);
+assert.equal(synced.saved,1);
+assert.equal(synced.next["1.exevo"].method,"sync");
+assert.equal(syncEntries(decoded,[{...listing,exevo_quote:{tc:20000}}],{}).saved,0);
+assert.equal(syncEntries(decoded,[listing],{"1.exevo":{tc:20000,at:new Date(Date.now()+1000).toISOString()}}).saved,0);
+assert.equal(JSON.stringify(listing),baseline);
+console.log("Pass: bookmark payload, auction ID, public price priority, update date");
 console.log("Pass: independent sources, missing quotes, price import, validation, auction identity");
 
 if(input) {
