@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Przebieg automatyczny (GitHub Actions): skan, wycena i alerty na Discordzie.
+
+  python monitor.py run    jeden przebieg z alertami
+  python monitor.py test   sprawdza Discord, tibia.com, TibiaData i archiwum
+
+Adres webhooka czytany jest tylko ze zmiennej DISCORD_WEBHOOK_URL i nigdy nie trafia
+do logów ani do bazy.
+"""
+
+import json
+import os
+import pickle
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+import bazaar_hunter
+import config
+import export
+from client import Blocked, Client
+from parser import ParseError, parse_details, parse_list
+from store import Store
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join("model-cache", "model.pkl")
+AUCTION_URL = ("https://www.tibia.com/charactertrade/?subtopic=currentcharactertrades"
+               "&page=details&auctionid={}")
+PER_MESSAGE = 8
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS alerts(
+  auction_id INTEGER, kind TEXT, bid INTEGER, sent_at TEXT, PRIMARY KEY(auction_id, kind));
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+"""
+STYLE = {"new": ("🆕 Nowa atrakcyjna aukcja", 0x2ECC71),
+         "watch": ("⭐ Obserwowana aukcja", 0xF1C40F),
+         "above": ("⛔ Bid przekroczył Twoje maksimum", 0xE74C3C),
+         "ending": ("⏰ Kończy się", 0xE67E22),
+         "bid": ("💰 Zmiana bidu", 0x3498DB)}
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def load_settings():
+    with open(os.path.join(HERE, "alerts.json"), encoding="utf-8") as f:
+        settings = json.load(f)
+    settings.update(budget_tc=config.BUDGET_TC, watch_ids=config.WATCH_IDS)
+    return settings
+
+
+class Discord:
+    def __init__(self, url, session=requests, pause=1.0):
+        self.url, self.session, self.pause = url, session, pause
+
+    def send(self, content=None, embeds=None):
+        """True po potwierdzonym dostarczeniu."""
+        body = {"content": content or "", "embeds": embeds or [],
+                "allowed_mentions": {"parse": []}}
+        for _ in range(4):
+            try:
+                r = self.session.post(self.url, json=body, params={"wait": "true"}, timeout=30)
+            except requests.RequestException as e:
+                # treść wyjątku zawiera adres webhooka, więc wypisujemy tylko typ
+                print(f"Discord: błąd połączenia ({type(e).__name__})")
+                return False
+            if r.status_code == 429:
+                try:
+                    wait = float(r.json()["retry_after"])
+                except (ValueError, KeyError):
+                    wait = 5
+                time.sleep(min(wait, 60))
+                continue
+            if 200 <= r.status_code < 300:
+                time.sleep(self.pause)
+                return True
+            print(f"Discord: odpowiedź HTTP {r.status_code}")
+            return False
+        return False
+
+
+class State:
+    """Co już wysłano i stan ostatnich przebiegów (w tej samej bazie co historia)."""
+
+    def __init__(self, store):
+        self.db = store.db
+        self.db.executescript(SCHEMA)
+
+    def get(self, key, default=None):
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set(self, key, value):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (key, json.dumps(value)))
+
+    def sent(self):
+        out = {}
+        for r in self.db.execute("SELECT auction_id, kind, bid FROM alerts"):
+            out.setdefault(r[0], {})[r[1]] = r[2]
+        return out
+
+    def mark(self, events, now):
+        with self.db:
+            for event in events:
+                self.db.executemany(
+                    "INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)",
+                    [(event["row"]["id"], kind, event["row"]["bid"], now.isoformat())
+                     for kind in event["marks"]])
+
+
+def attractive(r, settings):
+    if r["bid"] is None:
+        return False
+    if r["id"] in settings["watch_ids"]:
+        return True
+    budget = settings["budget_tc"]
+    if r["transfer"] == "NIE" or (budget is not None and r["bid"] + r.get("extra_cost", 0) > budget):
+        return False
+    if r["value"] is None:
+        return settings["include_unvalued"] and r["score"] >= settings["unvalued_min_score"]
+    return (r["max_bid"] is not None and r["bid"] <= r["max_bid"]
+            and r["score"] >= settings["min_score"])
+
+
+def plan(rows, sent, settings, now):
+    """Czysta funkcja: które alerty wysłać teraz. Najwyżej jeden na aukcję."""
+    new, other = [], []
+    for r in sorted(rows, key=lambda x: -x["score"]):
+        hours = (datetime.fromisoformat(r["end_utc"]) - now).total_seconds() / 3600
+        if hours <= 0 or r["bid"] is None:
+            continue
+        marks = sent.get(r["id"], {})
+        started = r["bid_type"] == "Current Bid"
+        if "new" not in marks:
+            if attractive(r, settings):
+                keys = ["new", "bid"] + (["licytacja"] if started else [])
+                # progi już minięte: nie wysyłaj osobno "kończy się" zaraz po "nowa"
+                keys += [f"end:{t}" for t in settings["ending_hours"] if hours <= t]
+                kind = "watch" if r["id"] in settings["watch_ids"] else "new"
+                new.append({"row": r, "type": kind, "marks": keys, "previous": None})
+            continue
+        watched = r["id"] in settings["watch_ids"]
+        if not watched and (r["transfer"] == "NIE" or "above" in marks):
+            continue
+        above = r["max_bid"] is not None and r["bid"] > r["max_bid"]
+        keys, kind = [], None
+        changed = r["bid"] != marks.get("bid") or (started and "licytacja" not in marks)
+        if settings["bid_changes"] and changed:
+            kind = "above" if above and "above" not in marks else "bid"
+            keys = ["bid"] + (["licytacja"] if started else []) + (["above"] if above else [])
+        due = [t for t in settings["ending_hours"] if hours <= t and f"end:{t}" not in marks]
+        if due and (watched or not above):
+            kind = "ending"
+            keys += [f"end:{t}" for t in due]
+        if kind:
+            previous = marks.get("bid") if marks.get("bid") != r["bid"] else None
+            other.append({"row": r, "type": kind, "marks": keys, "previous": previous})
+    return other + new[: settings["max_new_per_run"]]
+
+
+def tc(value):
+    return "?" if value is None else f"{value:,.0f}".replace(",", " ")
+
+
+def embed(event):
+    r = event["row"]
+    title, color = STYLE[event["type"]]
+    end = int(datetime.fromisoformat(r["end_utc"]).timestamp())
+    price = f"{'Bid' if r['bid_type'] == 'Current Bid' else 'Minimum'}: **{tc(r['bid'])} TC**"
+    if event["previous"] is not None:
+        price += f" (poprzednio {tc(event['previous'])})"
+    if r["value"] is None:
+        worth = f"Brak wyceny: {r['reason'][:150]}"
+    else:
+        worth = (f"Wartość ok. {tc(r['value'])} TC ({tc(r['value_low'])}–{tc(r['value_high'])}), "
+                 f"maks. oferta **{tc(r['max_bid'])} TC**\n"
+                 f"Dane do wyceny: {r['confidence']}")
+    lines = [
+        f"{r['level']} level, sword {r['sword']}, {r['world']}", price, worth,
+        f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])} · "
+        f"greater gems {r['greater_gems']} · mastery {r['mastery']}",
+        f"Transfer: {r['transfer']}",
+        f"Koniec <t:{end}:R> (<t:{end}:f>)",
+    ]
+    return {"title": f"{title}: {r['name']}"[:256], "url": AUCTION_URL.format(r["id"]),
+            "color": color, "description": "\n".join(lines)[:600]}
+
+
+def deliver(discord, state, events, now):
+    """Zapisuje alert jako wysłany dopiero po potwierdzeniu z Discorda."""
+    done = 0
+    for i in range(0, len(events), PER_MESSAGE):
+        chunk = events[i:i + PER_MESSAGE]
+        if not discord.send(embeds=[embed(e) for e in chunk]):
+            print("Alerty niewysłane, spróbuję w następnym przebiegu")
+            break
+        state.mark(chunk, now)
+        done += len(chunk)
+    return done
+
+
+def notify_daily(discord, state, key, text, now):
+    """Wiadomość o problemie: najwyżej raz na 24 godziny."""
+    last = state.get(key)
+    if last and now - datetime.fromisoformat(last) < timedelta(hours=24):
+        return
+    if discord.send(content=text):
+        state.set(key, now.isoformat())
+
+
+def scan_safely(store, state, discord, settings, now):
+    """True, gdy dane są świeże. Po odmowie dostępu robi przerwę zamiast ponawiać."""
+    until = state.get("blocked_until")
+    if until and now < datetime.fromisoformat(until):
+        print(f"Przerwa po odmowie dostępu do {until}")
+        return False
+    try:
+        bazaar_hunter.scan(store)
+    except Blocked as e:
+        hours = settings["blocked_pause_hours"]
+        state.set("blocked_until", (now + timedelta(hours=hours)).isoformat())
+        print(f"STOP: {e}")
+        notify_daily(discord, state, "blocked_notified",
+                     f"⚠️ tibia.com odmówiła dostępu. Robię {hours} godz. przerwy i nie obchodzę "
+                     f"blokady.\n`{e}`"[:1900], now)
+        return False
+    except (ParseError, requests.RequestException) as e:
+        fails = state.get("fails", 0) + 1
+        state.set("fails", fails)
+        print(f"Błąd przebiegu ({fails}): {e}")
+        if fails >= 3:
+            notify_daily(discord, state, "fail_notified",
+                         f"⚠️ {fails} nieudane przebiegi z rzędu. Ostatni błąd: {e}"[:1900], now)
+        return False
+    if state.get("blocked_notified") or state.get("fail_notified"):
+        discord.send(content="✅ Skaner znów działa.")
+    for key in ("blocked_until", "blocked_notified", "fail_notified"):
+        state.set(key, None)
+    state.set("fails", 0)
+    state.set("last_ok", now.isoformat())
+    return True
+
+
+def get_valuator(today):
+    """Model uczony raz dziennie i trzymany w cache; w razie awarii wczorajszy."""
+    cached = None
+    try:
+        with open(MODEL_PATH, "rb") as f:
+            cached = pickle.load(f)
+    except Exception as e:  # brak pliku albo niezgodny format: uczymy od nowa
+        print(f"Brak modelu w cache ({type(e).__name__})")
+    if cached and cached["day"] == today:
+        return cached["valuator"]
+    try:
+        fresh = bazaar_hunter.load_valuator()
+    except Exception as e:  # np. uszkodzone archiwum: alerty mają działać dalej
+        print(f"Nie udało się nauczyć wyceny: {type(e).__name__}: {e}")
+        fresh = None
+    if fresh is None:
+        return cached["valuator"] if cached else None
+    os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
+    with open(MODEL_PATH, "wb") as f:
+        pickle.dump({"day": today, "valuator": fresh}, f)
+    return fresh
+
+
+def heartbeat(discord, state, settings, live, now):
+    today = now.date().isoformat()
+    if (not settings["heartbeat"] or now.hour < settings["heartbeat_hour_utc"]
+            or state.get("heartbeat_day") == today):
+        return
+    watched = sum(1 for marks in state.sent().values() if "new" in marks)
+    last = state.get("last_ok")
+    seen = f"<t:{int(datetime.fromisoformat(last).timestamp())}:R>" if last else "jeszcze nigdy"
+    if discord.send(content=f"📋 Bazaar Hunter działa. Ostatni udany skan: {seen}. "
+                            f"Trwające aukcje: {live}, łącznie zgłoszone: {watched}."):
+        state.set("heartbeat_day", today)
+
+
+def run(store, discord, settings, now=None, online=True):
+    now = now or utcnow()
+    state = State(store)
+    started = utcnow().isoformat(timespec="seconds")
+    fresh = scan_safely(store, state, discord, settings, now)
+    if fresh:  # tylko aukcje widziane w tym przebiegu: odwołane nie dostają alertów
+        state.set("seen_ids", [r["auction_id"]
+                               for r in store.rows("last_seen>=?", (started,))])
+    seen = set(state.get("seen_ids") or [])
+    valuator = get_valuator(now.date().isoformat()) if online else None
+    rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
+    if fresh:
+        if valuator is None and online:
+            notify_daily(discord, state, "valuation_notified",
+                         "⚠️ Wycena niedostępna (problem z archiwum sprzedaży). "
+                         "Alerty bez cen działają dalej.", now)
+        events = plan(rows, state.sent(), settings, utcnow())
+        print(f"Alerty do wysłania: {len(events)}")
+        print(f"Wysłane: {deliver(discord, state, events, now)}")
+    heartbeat(discord, state, settings, len(seen) if fresh else 0, now)
+    try:  # dane dla dashboardu; błąd tutaj nie może zatrzymać alertów
+        export.write(export.build(store, state, rows, valuator, fresh, now))
+    except Exception as e:
+        print(f"Nie zapisano danych dashboardu: {type(e).__name__}: {e}")
+
+
+def check(discord):
+    """Test konfiguracji. Zwraca True, gdy wszystko działa."""
+    results, ok = [], True
+
+    def step(name, func):
+        nonlocal ok
+        try:
+            results.append(f"✅ {name}: {func()}")
+        except Exception as e:
+            ok = False
+            results.append(f"❌ {name}: {type(e).__name__}: {e}"[:400])
+
+    client = Client()
+
+    def listing():
+        rows, pages, total = parse_list(client.list_page(1))
+        if rows:
+            _, d = parse_details(client.auction_page(rows[0]["auction_id"]))
+            missing = [k for k in ("sword", "charm_total", "boss_points") if d[k] is None]
+            if missing:
+                raise ParseError("strona aukcji bez pól: " + ", ".join(missing))
+        return f"{total} aukcji pasuje do filtra, strona aukcji czytelna"
+
+    def archive():
+        subprocess.run(["git", "ls-remote", "--exit-code", config.ARCHIVE_REPO, "data"],
+                       check=True, capture_output=True, timeout=60)
+        return "dostępne"
+
+    step("tibia.com", listing)
+    step("TibiaData (światy)", lambda: f"{len(client.worlds())} światów")
+    step("Archiwum sprzedaży", archive)
+    text = "🔧 Test Bazaar Hunter\n" + "\n".join(results)
+    print(text)
+    delivered = discord.send(content=text[:1900])
+    return ok and delivered
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if mode not in ("run", "test"):
+        sys.exit("Użycie: python monitor.py run|test")
+    url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+    if not url.startswith("https://"):
+        # przed dodaniem sekretu przebiegi z harmonogramu nic nie robią i nie zgłaszają błędu
+        if mode == "run" and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+            print("::warning::Brak sekretu DISCORD_WEBHOOK_URL, pomijam zaplanowany skan")
+            return
+        sys.exit("Brak sekretu DISCORD_WEBHOOK_URL (Settings > Secrets and variables > Actions)")
+    discord = Discord(url)
+    store = Store(config.DB_PATH)
+    State(store)
+    if mode == "test":
+        sys.exit(0 if check(discord) else 1)
+    run(store, discord, load_settings())
+
+
+if __name__ == "__main__":
+    main()

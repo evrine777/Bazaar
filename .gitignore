@@ -1,0 +1,6 @@
+bazaar.db
+bazaar.db.copy
+archive/
+model-cache/
+__pycache__/
+data.json

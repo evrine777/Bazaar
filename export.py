@@ -1,0 +1,133 @@
+"""data.json dla dashboardu: wyłącznie to, co zebrał skaner, i transakcje z archiwum."""
+
+import datetime as dt
+import json
+import os
+from statistics import median, quantiles
+
+import config
+import exiva
+import features
+import scoring
+
+PATH = "data.json"
+SCHEMA = 1
+SALE_FIELDS = ("name", "end", "level", "sword", "charm", "boss", "price")
+SWORD_BANDS = [("do 114", 0, 114), ("115-119", 115, 119), ("120-122", 120, 122),
+               ("123-124", 123, 124), ("125-127", 125, 127), ("128+", 128, 999)]
+
+
+def trim(sale):
+    return {k: sale[k] for k in SALE_FIELDS}
+
+
+def bid_history(store, auction_id):
+    return [{"t": h["seen_at"], "bid": h["bid"], "type": h["bid_type"]}
+            for h in store.history(auction_id)]
+
+
+def auction(store, row):
+    """row: wynik bazaar_hunter.evaluate."""
+    stored = store.rows("auction_id=?", (row["id"],))[0]
+    d = json.loads(stored["details"])
+    x = features.from_scan(row["level"], row["world"], d)
+    out = {k: v for k, v in row.items() if k not in ("comps", "history", "exiva")}
+    out.update(vocation=stored["vocation"], first_seen=stored["first_seen"],
+               magic=x["magic"], shielding=x["shielding"], gems=x["gems"],
+               proficiencies=x["proficiencies"], animus=x["animus"], mounts=x["mounts"],
+               outfits=x["outfits"], achievements=x["achievements"],
+               gem_names=[g["gem"] for g in d.get("gems") or []][:12],
+               comps=[trim(s) for s in row["comps"]],
+               previous_sales=[trim(s) for s in row["history"]],
+               exiva=row["exiva"], bid_history=bid_history(store, row["id"]))
+    return out
+
+
+def closed(store, watch):
+    """Aukcje, których zakończenie widział Twój skaner."""
+    out = []
+    for r in store.rows("final=1 AND details IS NOT NULL ORDER BY end DESC LIMIT 200"):
+        d = json.loads(r["details"])
+        item = {"id": r["auction_id"], "name": r["name"], "level": r["level"],
+                "world": r["world"], "sword": d.get("sword"), "charm": d.get("charm_total"),
+                "bid": r["bid"], "bid_type": r["bid_type"], "status": r["status"],
+                "end": r["end"],
+                "sold": r["bid_type"] == "Winning Bid" and r["status"] != "cancelled"}
+        if r["auction_id"] in watch:
+            item["bid_history"] = bid_history(store, r["auction_id"])
+        out.append(item)
+    return out
+
+
+def stats(prices):
+    if len(prices) >= 2:
+        q1, mid, q3 = quantiles(prices, n=4, method="inclusive")
+    else:
+        q1 = mid = q3 = prices[0]
+    return {"n": len(prices), "q1": round(q1), "median": round(mid), "q3": round(q3)}
+
+
+def months(sales, minimum=5):
+    grouped = {}
+    for s in sales:
+        grouped.setdefault(s["end"][:7], []).append(s["price"])
+    return [{"month": m, **stats(p)} for m, p in sorted(grouped.items()) if len(p) >= minimum]
+
+
+def market(valuator, level_from, level_to, today):
+    """Ceny transakcyjne i (osobno) żądane ceny niesprzedanych, w przedziałach po 100 level."""
+    since = (today - dt.timedelta(days=90)).isoformat()
+    first = max(level_from, 300) // 100 * 100
+    last = min(max(level_to - 1, first), first + 900) // 100 * 100
+    bands = []
+    for low in range(first, last + 1, 100):
+        inside = lambda s: low <= s["level"] < low + 100
+        sold = [s for s in valuator.sales if inside(s)]
+        unsold = [s for s in valuator.unsold if inside(s)]
+        recent = [s for s in sold if s["end"] >= since and s["sword"] is not None]
+        by_sword = []
+        for label, a, b in SWORD_BANDS:
+            prices = [s["price"] for s in recent if a <= s["sword"] <= b]
+            if len(prices) >= 3:
+                by_sword.append({"label": label, **stats(prices)})
+        strong = [s for s in sold if s["sword"] is not None and s["sword"] >= 123]
+        bands.append({
+            "label": f"{low}-{low + 99}",
+            "series": {"all": months(sold), "sword123": months(strong)},
+            "asking": {"all": months(unsold),
+                       "sword123": months([s for s in unsold
+                                           if s["sword"] is not None and s["sword"] >= 123])},
+            "by_sword": by_sword,
+            "recent": [trim(s) for s in sorted(recent, key=lambda s: s["end"], reverse=True)
+                       if s["sword"] >= 123][:40],
+            "exiva": exiva.reference(low, fetch=False)})
+    return {"archive_until": valuator.last, "transactions": len(valuator.sales),
+            "correction": round(valuator.factor, 3), "bands": bands}
+
+
+def build(store, state, rows, valuator, fresh, now):
+    weights = scoring.load_weights()
+    watch = set(config.WATCH_IDS)
+    return {
+        "schema": SCHEMA,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "repository": os.environ.get("GITHUB_REPOSITORY"),
+        "status": {"fresh": fresh, "last_ok": state.get("last_ok"),
+                   "blocked_until": state.get("blocked_until"),
+                   "valuation": valuator is not None},
+        "criteria": {"target_world": config.TARGET_WORLD, "level_from": config.LEVEL_FROM,
+                     "level_to": config.LEVEL_TO, "min_sword": config.MIN_SWORD,
+                     "budget_tc": config.BUDGET_TC, "watch_ids": config.WATCH_IDS},
+        "costs": weights["costs"], "safety_margin": weights["safety_margin"],
+        "score_weights": weights["score_weights"],
+        "auctions": [auction(store, r) for r in rows],
+        "closed": closed(store, watch),
+        "market": None if valuator is None else market(
+            valuator, config.LEVEL_FROM, config.LEVEL_TO, now.date()),
+    }
+
+
+def write(data, path=PATH):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                  default=float)

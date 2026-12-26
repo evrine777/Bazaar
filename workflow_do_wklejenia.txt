@@ -1,0 +1,63 @@
+name: Bazaar Hunter
+
+on:
+  schedule:
+    # co 30 minut, poza pełnymi godzinami (wtedy GitHub najbardziej się spóźnia)
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      tryb:
+        description: "test = sprawdź konfigurację, run = zwykły przebieg"
+        type: choice
+        options: [test, run]
+        default: test
+
+permissions:
+  contents: write   # potrzebne do zapisu historii w gałęzi bazaar-data
+
+concurrency:
+  group: bazaar-hunter
+  cancel-in-progress: false
+
+env:
+  TZ: UTC
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Instalacja bibliotek
+        run: pip install -r requirements.txt
+
+      - name: Przywróć historię
+        id: restore
+        run: python state.py restore
+
+      - name: Data
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Model wyceny (cache na dany dzień)
+        uses: actions/cache@v5
+        with:
+          path: model-cache
+          key: model-${{ hashFiles('*.py', 'requirements.txt') }}-${{ steps.day.outputs.day }}
+          restore-keys: model-${{ hashFiles('*.py', 'requirements.txt') }}-
+
+      - name: Skan i alerty
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          MODE: ${{ inputs.tryb || 'run' }}
+        run: python monitor.py "$MODE"
+
+      - name: Zapisz historię
+        if: always() && steps.restore.outcome == 'success'
+        run: python state.py save
