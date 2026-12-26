@@ -1,20 +1,26 @@
-# Bazaar Hunter (etap 4: dashboard)
+# Bazaar Hunter
 
 Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na Celestę.
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Aktywny workflow **Bazaar Hunter Live** (\`.github/workflows/hunter-live.yml\`) pobiera aktualne aukcje z publicznego API Exiva Trade co 3 godziny i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Automat wysyła dzienne podsumowanie i alerty o kwalifikujących się okazjach, zmianach bidów oraz zbliżającym się końcu zgłoszonych aukcji. Poprzedni workflow Bazaar Hunter jest wyłączony.
+Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) pobiera aktualne aukcje z publicznego API Exiva Trade co 3 godziny i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Automat wysyła dzienne podsumowanie i alerty o kwalifikujących się okazjach, zmianach bidów oraz zbliżającym się końcu zgłoszonych aukcji. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|
-| \`live_feed.py\` | publiczne aktualne aukcje i szczegóły Exiva Trade |
-| \`monitor.py\` | wycena i alerty Discord |
-| \`state.py\` | zachowanie historii i ostatniego poprawnego data.json w gałęzi bazaar-data |
-| \`alerts.json\` | progi alertów |
+| `live_feed.py` | publiczne aktualne aukcje i szczegóły Exiva Trade |
+| `monitor.py` | wycena i alerty Discord |
+| `state.py` | zachowanie historii i ostatniego poprawnego data.json w gałęzi bazaar-data |
+| `alerts.json` | progi alertów |
 
 ## Dashboard
 Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
+
+## Kiedy przenosisz postać
+- **Po zakupie** to domyślny wariant w panelu i na Discordzie. Koszt wynosi 0 TC na świecie docelowym, 750 TC w przypadku transferu zwykłego lub 1500 TC, gdy po zakończeniu aukcji nadal obowiązuje blokada. Kwoty pochodzą z pliku `weights.json`.
+- **Mogę poczekać** przelicza łączny koszt, różnicę do wyceny, maksymalny bid, punktację i filtr budżetu przy zwykłym transferze po podanym terminie. Ta opcja jest lokalna.
+- Czas dostępności usługi jest odczytywany z opisu postaci z dokładnością do sekundy, z obsługą CET i CEST. Decyduje moment zakończenia licytacji. Zgodność światów jest sprawdzana osobno.
+- Przy braku terminu zobaczysz obie możliwe kwoty. Filtr budżetu uwzględni droższy wariant. Skaner nie wyśle alertu o okazji z niepotwierdzonym transferem. Cena bieżąca nadal pochodzi z Exiva Trade.
 
 ## Start na własnym komputerze
     pip install -r requirements.txt
@@ -70,7 +76,7 @@ Zwykła mediana dla podobnego level i sword myli się o ok. 20%.
 
 ## Ograniczenia
 - Bieżące aukcje i dane CP/BP ze źródła Exiva Trade. Charm points to suma wydanych i dostępnych punktów, gdy obie liczby są dostępne.
-- Darmowe API nie udostępnia pełnych informacji o gemach, weapon mastery, questach i indywidualnym terminie transferu. Nieznane pola pozostają nieznane. Questy nie są warunkiem zakupu.
+- Szczegóły z Tibia-Wiki mogą pojawić się później niż sama aukcja. Przy braku terminu skaner ponawia odczyt przy następnym skanie. Brak questu na liście ukończonych nie potwierdza dostępności nagrody. Questy nie są warunkiem zakupu.
 - Szacowany koszt transferu i możliwość transferu wymagają potwierdzenia w grze.
 - Wycena jest orientacyjna, na podstawie historycznych sprzedaży. Brak wystarczających porównań oznacza brak wyceny.
 - Historia bidów obejmuje kolejne odczyty skanera. Ceny zakończonych aukcji są dodawane wyłącznie po potwierdzeniu wyniku.
@@ -78,6 +84,7 @@ Zwykła mediana dla podobnego level i sword myli się o ok. 20%.
 
 ## Źródła
 - [Exiva Trade](https://exivatrade.com/) (bieżące aukcje i szczegóły oraz mediany rynkowe)
+- [Tibia-Wiki](https://tibia-wiki.com/en/CharacterBazaar) (termin transferu, questy, gemy, charmy, biegłość broni i inne szczegóły według ID, imienia, świata i poziomu)
 - [TibiaData](https://api.tibiadata.com/v4/worlds) (dane światów)
 - [tibiagram](https://github.com/humbertogontijo/tibiagram/tree/data) (archiwum do modelu wyceny)
 

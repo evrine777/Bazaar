@@ -11,7 +11,7 @@
 <title>Bazaar Hunter</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <header>
@@ -19,7 +19,7 @@
     <h1>Bazaar Hunter</h1><p id="freshness" role="status">Wczytuję dane…</p></div><button id="reload">Odśwież</button></div>
   <nav id="nav">
     <a href="#ranking"><span>🏆</span>Ranking</a>
-    <a href="#compare"><span>⚖️</span>Porównaj</a>
+    <a href="#compare"><span>⚖️</span><div>Porównaj<small id="compare-count"></small></div></a>
     <a href="#watch"><span>⭐</span>Obserwowane</a>
     <a href="#market"><span>📈</span>Rynek</a>
     <a href="#settings"><span>⚙️</span>Ustawienia</a>
@@ -28,6 +28,6 @@
 <div id="banner"></div>
 <main id="view"></main>
 <div id="tip" role="status"></div>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
