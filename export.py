@@ -48,16 +48,20 @@ def auction(store, row):
     return out
 
 
-def closed(store, watch):
-    """Aukcje, których zakończenie widział Twój skaner."""
+def closed(store, watch, now=None):
+    """Include expired listings without treating the last bid as a sale."""
     out = []
-    for r in store.rows("final=1 AND details IS NOT NULL ORDER BY end DESC LIMIT 200"):
+    cutoff = (now or dt.datetime.now(dt.timezone.utc)).isoformat()
+    for r in store.rows("details IS NOT NULL AND (final=1 OR end<=?) ORDER BY end DESC LIMIT 200",
+                        (cutoff,)):
         d = json.loads(r["details"])
+        pending = not r["final"]
         item = {"id": r["auction_id"], "name": r["name"], "level": r["level"],
                 "world": r["world"], "sword": d.get("sword"), "charm": d.get("charm_total"),
-                "bid": r["bid"], "bid_type": r["bid_type"], "status": r["status"],
+                "bid": None if pending else r["bid"], "bid_type": r["bid_type"],
+                "status": "pending" if pending else r["status"],
                 "end": r["end"],
-                "sold": r["bid_type"] == "Winning Bid" and r["status"] != "cancelled"}
+                "sold": not pending and r["bid_type"] == "Winning Bid" and r["status"] != "cancelled"}
         if r["auction_id"] in watch:
             item["bid_history"] = bid_history(store, r["auction_id"])
         out.append(item)
@@ -113,6 +117,7 @@ def market(valuator, level_from, level_to, today):
 def build(store, state, rows, valuator, fresh, now):
     weights = scoring.load_weights()
     watch = set()
+    active = {r["id"] for r in rows}
     return {
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -126,7 +131,7 @@ def build(store, state, rows, valuator, fresh, now):
         "costs": weights["costs"], "safety_margin": weights["safety_margin"],
         "score_weights": weights["score_weights"],
         "auctions": [auction(store, r) for r in rows],
-        "closed": closed(store, watch),
+        "closed": [item for item in closed(store, watch, now) if item["id"] not in active],
         "market": None if valuator is None else market(
             valuator, config.LEVEL_FROM, config.LEVEL_TO, now.date()),
     }

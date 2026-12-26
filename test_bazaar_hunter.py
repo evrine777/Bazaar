@@ -327,6 +327,28 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.cycle([auction()], works=False), ["new"])
         self.assertEqual(self.cycle([auction()]), ["new"])
 
+    def test_unvalued_alert_does_not_claim_a_bargain(self):
+        row = auction(value=None, max_bid=None, bid=300000, reason="brak porównań")
+        settings = dict(self.S, include_unvalued=True, unvalued_min_score=45)
+        event, = monitor.plan([row], {}, settings, NOW)
+        self.assertIn("brak wyceny", monitor.embed(event)["title"])
+        self.assertNotIn("atrakcyjna", monitor.embed(event)["title"])
+        self.assertEqual(monitor.plan([row], {}, dict(settings, include_unvalued=False), NOW), [])
+
+    def test_pending_sale_does_not_display_last_bid_as_final(self):
+        store = Store(":memory:")
+        row, details = parser.parse_details(DETAILS)
+        row.update(auction_id=51, end=NOW.isoformat(), bid=17000, bid_type="Current Bid")
+        store.save(row)
+        store.save_details(51, details)
+        self.assertFalse(export.closed(store, set(), NOW - dt.timedelta(minutes=1)))
+        pending, = export.closed(store, set(), NOW)
+        self.assertEqual((pending["status"], pending["sold"], pending["bid"]), ("pending", False, None))
+        store.save(dict(row, status="finished", bid=17001, bid_type="Winning Bid"))
+        store.mark_final(51)
+        finished, = export.closed(store, set(), NOW)
+        self.assertEqual((finished["sold"], finished["bid"]), (True, 17001))
+
     def test_late_discovery_sends_one_message(self):
         self.assertEqual(self.cycle([auction(hours=1)]), ["new"])
         self.assertEqual(self.cycle([auction(hours=0.5)]), [])

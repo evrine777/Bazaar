@@ -16,6 +16,18 @@ Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) po
 ## Dashboard
 Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
 
+## Jak czytać ranking
+
+- **Limit bidu** uwzględnia wycenę, margines bezpieczeństwa i wybrany transfer. Gdy budżet po odjęciu transferu jest niższy, to on wyznacza limit. **Zapas** to limit pomniejszony o ostatni bid lub minimum.
+- **W limicie** pokazuje, które oferty z ostatniego skanu mieszczą się w limicie bidu. **Do 24 h** filtruje po końcu aukcji. **Express** pokazuje postacie, które po zakupie wymagają droższego transferu. W trybie oczekiwania ta sama grupa ma nazwę **Czekanie**.
+- Widok listy i kart, filtry, obserwowane i budżet są zapisywane lokalnie. Odświeżenie strony pobiera ostatni zapisany skan. Nie wywołuje nowego przebiegu na GitHubie.
+- Po zakończeniu aukcji **Brak wyniku** oznacza brak potwierdzonej sprzedaży, anulowania lub informacji o braku ofert. W takim przypadku panel nie podaje ceny końcowej.
+- Alerty o postaciach bez wyceny mają oddzielne oznaczenie **Do sprawdzenia**. Dotychczasowe progi w `alerts.json` pozostają bez zmian.
+
+## Testy
+
+Uruchom `python -m unittest -q` i `node tests/dashboard.cjs`. Aby sprawdzić też wszystkie widoki na danych konkretnego skanu, wywołaj `node tests/dashboard.cjs data.json`. Testy widoków nie wysyłają wiadomości i nie wymagają danych logowania.
+
 ## Kiedy przenosisz postać
 - **Po zakupie** to domyślny wariant w panelu i na Discordzie. Koszt wynosi 0 TC na świecie docelowym, 750 TC w przypadku transferu zwykłego lub 1500 TC, gdy po zakończeniu aukcji nadal obowiązuje blokada. Kwoty pochodzą z pliku `weights.json`.
 - **Mogę poczekać** przelicza łączny koszt, różnicę do wyceny, maksymalny bid, punktację i filtr budżetu przy zwykłym transferze po podanym terminie. Ta opcja jest lokalna.

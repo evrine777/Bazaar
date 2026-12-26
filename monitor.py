@@ -185,6 +185,9 @@ def transfer_line(row):
 def embed(event):
     r = event["row"]
     title, color = STYLE[event["type"]]
+    if event["type"] == "new" and r["value"] is None:
+        # A high character score is not evidence that the asking price is low.
+        title, color = "🔎 Do sprawdzenia · brak wyceny", 0xE2A740
     end = int(datetime.fromisoformat(r["end_utc"]).timestamp())
     price = f"{'Bid' if r['bid_type'] == 'Current Bid' else 'Minimum'}: **{tc(r['bid'])} TC**"
     if event["previous"] is not None:

@@ -8,7 +8,7 @@ const num = v => v === null || v === undefined || v === "" || !isFinite(v) ? nul
 const tc = v => num(v) === null ? "?" : Math.round(v).toLocaleString("pl-PL", { useGrouping: "always" });
 const signed = v => num(v) === null ? "?" : (v > 0 ? "+" : v < 0 ? "−" : "") + tc(Math.abs(v));
 const when = s => s ? new Date(s).toLocaleString("pl-PL", { timeZone:"Europe/Warsaw", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "?";
-const day = s => s ? new Date(s).toLocaleDateString("pl-PL") : "?";
+const day = s => s ? new Date(s).toLocaleDateString("pl-PL",{timeZone:"Europe/Warsaw"}) : "?";
 const MONTHS = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"];
 const month = m => `${MONTHS[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
 const PARTS = { price_gap: "Okazja cenowa", sword: "Sword", charm: "Charm", boss: "Boss points", level: "Level", gems: "Gemy", mastery: "Mastery", potential: "Potencjał", transfer: "Transfer" };
@@ -24,7 +24,7 @@ function save_(key, value) {
 let DATA = null;
 let loadError = "";
 const ui = {
-  wait: load_("wait", false),
+  wait: load_("wait", false), compact: load_("compact",false), returnTo:"ranking",
   filters: load_("filters", {}), watch: load_("watch", { add: [], remove: [] }),
   compare: load_("compare", []), sort: load_("sort", "score"), band: null, strong: true,
 };
@@ -38,6 +38,19 @@ function repository() {
   return document.querySelector("meta[name=repository]")?.content || DATA?.repository || null;
 }
 
+function validScan(data) {
+  if (data?.schema!==1 || !Number.isFinite(Date.parse(data.status?.last_ok)) ||
+      !Number.isFinite(Date.parse(data.generated_at)) || !data.criteria || !data.costs ||
+      !data.score_weights || !data.safety_margin || !Array.isArray(data.auctions)) return false;
+  const ids=new Set();
+  for (const a of data.auctions) {
+    if (!a?.id || ids.has(a.id) || !a.transfer_kind || !Number.isFinite(Date.parse(a.end_utc)) ||
+        !a.parts || !Array.isArray(a.bid_history) || !Array.isArray(a.previous_sales)) return false;
+    ids.add(a.id);
+  }
+  return true;
+}
+
 async function readData(url) {
   const request = new AbortController();
   const timer = setTimeout(() => request.abort(), 12000);
@@ -45,8 +58,7 @@ async function readData(url) {
     const r = await fetch(url, {cache: "no-store", headers: url.startsWith("https://api.github.com/") ? {Accept:"application/vnd.github.raw+json"} : {}, credentials: "same-origin", signal: request.signal});
     if (!r.ok) throw new Error(r.status === 404 ? "brak" : `HTTP ${r.status}`);
     const data = await r.json();
-    if (data.schema !== 1 || !Array.isArray(data.auctions) || !data.status?.last_ok ||
-        !Number.isFinite(Date.parse(data.generated_at))) throw new Error("nieznany format danych");
+    if (!validScan(data)) throw new Error("nieznany format danych");
     if (!DATA || Date.parse(data.generated_at) >= Date.parse(DATA.generated_at)) DATA = data;
   } finally { clearTimeout(timer); }
 }
@@ -67,7 +79,7 @@ async function loadData() {
     loadError = e.message;
     if (!DATA) {
       const saved = load_("lastScan", null);
-      if (saved?.schema === 1 && Array.isArray(saved.auctions) && saved.status?.last_ok) DATA = saved;
+      if (validScan(saved)) DATA=saved;
       if (document.querySelector("meta[name=repository]")) {
         try { await readData("initial.json"); } catch { /* use the last valid scan */ }
       }
@@ -84,7 +96,7 @@ const coins = v => num(v) === null ? "–" : tc(v) + " TC";
 const baseRows = () => (DATA?.auctions || []).filter(a => Date.parse(a.end_utc) > Date.now());
 const budget = () => num(ui.filters.budget);
 const total = a => a.total_tc ?? null;
-const underMax = a => a.max_bid != null && a.bid != null && a.bid <= a.max_bid;
+
 const canWait = a => a.transfer_kind === "express" && a.waiting != null;
 const offerCap = a => budget() === null || a.extra_cost == null || a.transfer !== "TAK"
   ? null : Math.max(0, Math.floor(budget() - a.extra_cost));
@@ -105,14 +117,14 @@ const routeText = a => a.transfer_kind === "blocked" ? "Transfer zablokowany" :
 const questState = (a,q) => (a.quest_lines || []).some(x => x.toLowerCase() === q.toLowerCase()) ?
   "Ukończony" : (a.missing_quests || []).includes(q) ? "Brak na liście" : "Brak danych";
 
-function matches(a) {
+function matches(a, beforeGroup=false) {
   const f = ui.filters, limit = budget();
   const atLeast = (value, min) => num(min) === null || (value != null && value >= +min);
   const fees = a.transfer_kind === "unknown" ? DATA.costs.express_transfer : a.extra_cost;
   return (limit === null || (fees != null && a.bid != null && a.bid + fees <= limit))
     && atLeast(a.level, f.levelMin) && (num(f.levelMax) === null || a.level <= +f.levelMax)
     && atLeast(a.sword, f.sword) && atLeast(a.charm, f.charm) && atLeast(a.boss, f.boss)
-    && (!f.transfer || a.transfer === "TAK") && (!f.below || underMax(a))
+    && (!f.transfer || a.transfer === "TAK") && (beforeGroup || ((!f.below || underMax(a)) && (!f.ending || soon(a)) && (!f.express || canWait(a))))
     && (!f.regular || (a.transfer==="TAK" && ["regular","home"].includes(a.transfer_kind)))
     && (!f.unknown || a.transfer_kind==="unknown")
     && (!f.preferred || (a.level >= 800 && a.level <= 900))
@@ -155,7 +167,7 @@ function routeBlock(a) {
     <div>${label}</div><b>${coins(s.total_tc)}</b>
     <div>Transfer ${coins(s.extra_cost)}</div><div>Limit z wyceny <strong>${coins(s.max_bid)}</strong></div>
     ${offerCap(original)!==null?`<div>Limit z budżetu <strong>${coins(offerCap({...original, extra_cost:s.extra_cost}))}</strong></div>`:""}</div>`;
-  return `<section class="card routePanel"><h3>${esc(a.world)} / ${esc(DATA.criteria.target_world)}</h3>
+  return `<section class="card routePanel"><h3>Transfer · ${esc(a.world)} / ${esc(DATA.criteria.target_world)}</h3>
     ${canWait(a) ? `<div class="options">
       ${costBox("Express po zakupie",original,!ui.wait)}
       ${costBox("Zwykły po odczekaniu",waiting,ui.wait)}</div>
@@ -196,6 +208,7 @@ function characterData(a) {
 
 const SORTS = {
   score: ["Ocena", (a, b) => b.score - a.score],
+  room: ["Zapas do limitu", (a,b) => (room(b)??-Infinity)-(room(a)??-Infinity)],
   gap: ["Różnica %", (a, b) => (b.gap_pct ?? -1e9) - (a.gap_pct ?? -1e9)],
   end: ["Koniec", (a, b) => a.end_utc.localeCompare(b.end_utc)],
   allIn: ["Koszt z transferem", (a,b) => (total(a) ?? 1e12) - (total(b) ?? 1e12)],
@@ -232,55 +245,86 @@ function starButton(id) {
 
 function compareButton(id) {
   const on = ui.compare.includes(id);
+  if (!on && ui.compare.filter(find).length >= 3)
+    return '<a class="btn" href="#compare">Porównanie 3/3</a>';
   return `<button class="${on ? "on" : ""}" data-compare="${Number(id)}" aria-pressed="${on}">${on ? "✓ w porównaniu" : "+ porównaj"}</button>`;
 }
 
-// Jedno zdanie, które mówi, czy warto patrzeć dalej.
-function verdict(a) {
-  if (a.transfer === "NIE") return ["no", `Brak transferu na ${esc(DATA.criteria.target_world)}`];
-  if (a.value === null) return ["check", "Brak wyceny"];
-  if (a.transfer !== "TAK" || a.max_bid == null || a.bid == null) return ["check", "Sprawdź transfer przed zakupem"];
-  const cap = offerCap(a);
-  if (cap !== null && a.bid > cap) return ["no", `${coins(a.bid - cap)} ponad Twój budżet`];
-  const room = a.max_bid - a.bid;
-  return room >= 0 ? ["yes", `Poniżej limitu · zapas ${coins(room)}`] : ["no", `${coins(-room)} powyżej limitu`];
+// Wspólny limit dla rankingu, porównywarki i szczegółów.
+// Nie wyznaczamy progu zakupu, gdy brakuje wyceny lub potwierdzonego transferu.
+function bidLimit(a) {
+  if (a.transfer !== "TAK" || a.extra_cost == null || a.max_bid == null || a.value == null) return null;
+  return Math.min(a.max_bid, offerCap(a) ?? Infinity);
 }
-const statusLine = a => { const [tone, text] = verdict(a); return `<div class="status ${tone}">${text}</div>`; };
-
+const room = a => bidLimit(a) == null || a.bid == null ? null : bidLimit(a) - a.bid;
+const underMax = a => room(a) != null && room(a) >= 0;
+const stale = t => !Number.isFinite(Date.parse(t)) || Date.now() - Date.parse(t) > 4 * 3600000;
+const sourceOld = a => stale(a.source_at) || !DATA.status.fresh || stale(DATA.status.last_ok);
+const soon = a => Date.parse(a.end_utc) - Date.now() <= 86400000;
+const endsIn = a => `<time datetime="${esc(a.end_utc)}" data-ends="${esc(a.end_utc)}" class="${soon(a)?"warn":""}">${left(a.end_utc)}</time>`;
+const cheaper = a => offerCap(a) != null && a.max_bid != null && offerCap(a) < a.max_bid;
+const stat = (title, value) => `<span>${title} <b>${value == null ? "–" : tc(value)}</b></span>`;
+const mainStats = a => `<div class="stats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
+const priceType = a => a.bid_type === "Current Bid" ? "Bid" : "Minimum";
+function verdict(a) {
+  if (a.transfer === "NIE") return ["no", "Transfer niedostępny"];
+  if (a.transfer_kind === "unknown") return ["check", "Brak terminu transferu"];
+  if (a.transfer !== "TAK") return ["check", "Sprawdź zgodność światów"];
+  if (a.bid == null) return ["check","Brak ceny"];
+  const cap=offerCap(a);
+  if (cap != null && a.bid>cap) return ["no", `${coins(a.bid-cap)} ponad budżet`];
+  if (room(a) === null) return ["check","Brak wiarygodnej wyceny"];
+  if (sourceOld(a)) return ["check","Sprawdź aktualną cenę"];
+  if (room(a) === 0) return ["check","Na granicy limitu"];
+  return room(a) > 0 ? ["yes",`Zapas ${coins(room(a))}`] : ["no",`${coins(-room(a))} ponad limit`];
+}
+const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
 function flags(a) {
   const out = [];
-  if (a.value !== null && a.confidence === "słaba") out.push("Słabe dane do wyceny");
-  if (!a.wiki_at) out.push(a.value === null ? "Brak opisu postaci" : "Bez opisu postaci, wycena może być zaniżona");
+  if (a.value == null && a.reason) out.push(esc(a.reason));
+  if (a.value != null && a.confidence === "słaba") out.push("Niska pewność wyceny");
+  if (!a.wiki_at) out.push("Niepełny opis postaci");
+  if (sourceOld(a)) out.push(a.source_at ? "Cena z "+when(a.source_at) : "Brak daty odczytu ceny");
   return out.length ? `<p class="flags">${out.join(" · ")}</p>` : "";
 }
 
-function card(a) {
-  const bid = a.bid_type === "Current Bid" ? "Bid" : "Minimum";
-  const urgent = Date.parse(a.end_utc) - Date.now() < 864e5;
+function priceInfo(a) {
   const alt = a.original || a;
-  const cap = offerCap(a);
-  const tone = verdict(a)[0];
-  const stat = (title, value) => `<span>${title}<b>${value === null || value === undefined ? "–" : tc(value)}</b></span>`;
-  const price = (title, value, cls = "") => `<div><small>${title}</small><b class="${cls}">${value == null ? "–" : tc(value)}</b></div>`;
-  return `<article class="card listing ${tone === "yes" ? "deal" : ""}">
+  const altText = canWait(a)
+    ? `<p class="hint">${routeHint(a)}<br>${a.deferred ? "Po zakupie z Expressem " + coins(alt.total_tc) : "Po odczekaniu " + coins(a.waiting.total_tc)}</p>`
+    : (a.transfer !== "TAK" || (a.regular_at && Date.parse(a.regular_at)>Date.now())) ? `<p class="hint">${routeHint(a)}</p>` : "";
+  return `<div class="billBox">
+    <div class="sumLine"><span>Łącznie z transferem</span><strong>${overall(a)}</strong></div>
+    <div class="feeLine"><span>${priceType(a)} ${coins(a.bid)}</span><span class="${canWait(a)&&!a.deferred || a.transfer!=="TAK"?"warn":""}">${routeText(a)}</span></div>
+    ${altText}</div>
+    <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>`;
+}
+
+function card(a) {
+  const tone=verdict(a)[0];
+  return `<article class="card listing ${tone==="yes"?"deal":""}" data-aid="${Number(a.id)}">
     <div class="head">${ring(a.score)}<div class="who">
       <a class="name" href="#a/${Number(a.id)}">${esc(a.name)}</a>
-      <div class="sub">${Number(a.level)} lvl · ${esc(a.world)}</div>
-      <div class="sub"><strong class="${urgent ? "warn" : ""}">${left(a.end_utc)}</strong> · ${when(a.end_utc)}</div></div>
+      <div class="sub">${Number(a.level)} lvl · ${esc(a.world)}</div></div>
       ${starButton(a.id)}</div>
-    ${statusLine(a)}
-    <div class="price3">${price(bid + " TC", a.bid, "main")}${price("Limit TC", a.max_bid, tone === "yes" ? "good" : "")}${price("Wycena TC", a.value)}</div>
-    <div class="costs ${a.deferred ? "waiting" : esc(a.transfer_kind)}">
-      <div><span>Z transferem</span><b>${overall(a)}</b></div>
-      <div><span class="fare">${routeText(a)}</span><span>${a.gap_tc == null ? "" : "różnica " + gapText(a)}</span></div>
-      ${cap === null ? "" : `<div><span>Maks. bid z budżetu</span><b>${coins(cap)}</b></div>`}
-      ${canWait(a) ? `<p class="hint">${routeHint(a)}. ${a.deferred ? "Z Expressem " + coins(alt.total_tc) : "Po odczekaniu " + coins(a.waiting.total_tc)}</p>` :
-        (a.transfer !== "TAK" || (a.regular_at && Date.parse(a.regular_at) > Date.now())) ? `<p class="hint">${routeHint(a)}</p>` : ""}
-    </div>
-    <div class="stats">${stat("Sword", a.sword)}${stat("Charm", a.charm)}${stat("Boss", a.boss)}${stat("Greater", a.greater_gems)}${stat("Mastery", a.mastery)}</div>
+    <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
+    ${mainStats(a)}
+    ${priceInfo(a)}
+    <div class="estimate"><span>Wycena ${coins(a.value)}</span><span>${a.gap_tc==null?"":"Różnica "+signed(a.gap_tc)+" TC"}</span></div>
     ${flags(a)}
     <div class="actions">${compareButton(a.id)}<a class="btn" href="#a/${Number(a.id)}">Szczegóły</a></div>
   </article>`;
+}
+
+function compact(a) {
+  return `<article class="compact" data-aid="${Number(a.id)}">
+    <a class="shortRow" href="#a/${Number(a.id)}">
+      <span class="person"><strong>${esc(a.name)}</strong><small>${a.level} lvl · ${esc(a.world)}</small></span>
+      <span class="shortStats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}</span>
+      <span class="shortCost"><strong>${overall(a)}</strong><small>${routeText(a)}</small></span>
+      <span class="shortVerdict">${statusLine(a)}<small>Limit bidu ${coins(bidLimit(a))}</small></span>
+      <span class="shortTime">${endsIn(a)}<small>${when(a.end_utc)}</small></span>
+    </a>${starButton(a.id)}</article>`;
 }
 
 const empty = text => `<div class="card empty">${text}</div>`;
@@ -294,32 +338,51 @@ function filterForm() {
     ${field("boss", "Boss points min.", f.boss)}
     ${check("transfer","Znany koszt i zgodne światy")}${check("unknown","Tylko bez terminu transferu")}
     ${check("quests","Brak Soul War lub Primal na liście ukończonych")}</div>
-    <div class="row wrap"><button data-reset>Wyczyść filtry</button><button data-apply class="primary">Pokaż wyniki</button></div>`;
+    <div class="row wrap"><button data-reset>Usuń filtry i budżet</button><button data-apply class="primary">Pokaż wyniki</button></div>`;
 }
 
 function ranking() {
-  const all = live(), shown = all.filter(matches).sort((SORTS[ui.sort] || SORTS.score)[1]);
-  shown.sort((a, b) => (a.transfer === "NIE") - (b.transfer === "NIE"));
-  const soon = shown.filter(a => Date.parse(a.end_utc) - Date.now() < 864e5).length;
-  const options = Object.entries(SORTS).map(([k, [label]]) => `<option value="${k}" ${k === ui.sort ? "selected" : ""}>${label}</option>`).join("");
-  const toggle = (id,label) => `<button data-quick="${id}" aria-pressed="${!!ui.filters[id]}">${label}</button>`;
-  const n = Object.values(ui.filters).filter(v=>v!=="" && v!==false && v!=null).length;
-  // Ocena bez wyceny liczy się z mniejszej liczby składników, więc nie mieszam jej z resztą.
-  const split = ui.sort === "score";
-  const main = split ? shown.filter(a => a.value !== null) : shown;
-  const unvalued = split ? shown.filter(a => a.value === null) : [];
-  const grid = rows => `<div class="grid">${rows.map(card).join("")}</div>`;
-  return `<div class="source"><span>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+</span>
-      <span>${all.filter(a=>a.transfer_kind && !["unknown","blocked"].includes(a.transfer_kind)).length}/${all.length} ze znanym kosztem</span></div>
+  const all=live(), filtered=all.filter(a=>matches(a,true));
+  const slices={all:()=>true, below:underMax, ending:soon, express:canWait};
+  const slice=Object.keys(slices).find(k=>k!=="all" && ui.filters[k]) || "all";
+  const shown=filtered.filter(slices[slice]).sort((SORTS[ui.sort] || SORTS.score)[1]);
+  shown.sort((a,b)=>(a.transfer==="NIE")-(b.transfer==="NIE"));
+  const options=Object.entries(SORTS).map(([k,[label]])=>`<option value="${k}" ${k===ui.sort?"selected":""}>${label}</option>`).join("");
+  const toggle=(id,label)=>`<button data-quick="${id}" aria-pressed="${!!ui.filters[id]}">${label}</button>`;
+  const n=Object.entries(ui.filters).filter(([k,v])=>!(k in slices) && k!=="budget" && v!=="" && v!==false && v!=null).length;
+  const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}</b></button>`;
+  const grid=rows=>`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
+  const split=ui.sort==="score";
+  const main=split?shown.filter(a=>a.value!=null):shown;
+  const unvalued=split?shown.filter(a=>a.value==null):[];
+  const known=all.filter(a=>a.transfer==="TAK" && a.extra_cost!=null).length;
+  const style=(id,label,icon)=>`<button data-layout="${id}" aria-label="${label}" title="${label}" aria-pressed="${ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></button>`;
+  return `<section class="controls">
     ${priceMode()}
-    <details class="card" ${load_("open", false) ? "open" : ""} id="filters"><summary>Filtry i budżet${n?" ("+n+")":""}<span>${budget()===null?"":coins(budget())}</span></summary>${filterForm()}</details>
-    <div class="quick">${toggle("below","W limicie wyceny")}${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}${n?"<button data-reset>Wyczyść</button>":""}</div>
-    <div class="row between sortbar"><h2>Ranking aukcji</h2><select aria-label="Sortowanie" data-sort style="width:auto">${options}</select></div>
-    <p class="summary">${shown.length === all.length ? "Aukcje: " + all.length : "Pokazane: " + shown.length + " z " + all.length} · <span class="good">poniżej limitu: ${shown.filter(underMax).length}</span> · kończy się w 24 h: ${soon}</p>
-    ${main.length ? grid(main) : ""}
-    ${unvalued.length ? `<h3 class="group">Bez wyceny (${unvalued.length})</h3>${grid(unvalued)}` : ""}
-    ${shown.length ? "" : empty(all.length ? 'Brak wyników dla tych filtrów. <button data-reset>Wyczyść filtry</button>' : "Brak aktywnych aukcji w tym skanie.")}
-    <p class="hint credits">Limit = najwyższy bid, przy którym zakup mieści się w dolnej granicy wyceny po kosztach transferu. Bidy · <a href="https://exivatrade.com/" rel="noopener" target="_blank">Exiva Trade</a> · Opisy · <a href="https://tibia-wiki.com/en/CharacterBazaar" rel="noopener" target="_blank">Tibia-Wiki</a> · Światy · TibiaData</p>`;
+    <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i budżet${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>${filterForm()}</details>
+    <div class="quick">${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}</div>
+    ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
+    <div class="metrics" role="group" aria-label="Wybierz grupę aukcji">${kpi("all",n||budget()!=null?"Po filtrach":"Wszystkie")}${kpi("below","W limicie")}${kpi("ending","Do 24 h")}${kpi("express",ui.wait?"Czekanie":"Express")}</div>
+    </section>
+    <div class="row between sortbar"><h2>Ranking <span>${shown.length}</span></h2>
+      <select aria-label="Sortowanie" data-sort>${options}</select>
+      <div class="layout" role="group" aria-label="Widok">
+        ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
+        ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
+      </div>
+    </div>
+    ${slice==="express"?'<p class="hint beforeList">Aukcje wymagające Expressu przy transferze od razu po zakupie.</p>':""}
+    ${slice==="below"?'<p class="hint beforeList">Cena z ostatniego skanu mieści się w limicie bidu. Sprawdź aktualną licytację przed zakupem.</p>':""}
+    ${main.length?grid(main):""}
+    ${unvalued.length?`<h3 class="group">Bez wyceny (${unvalued.length})</h3>${grid(unvalued)}`:""}
+    ${shown.length?"":empty(all.length?`Brak aukcji dla tego wyboru. <button data-clean>Pokaż wszystkie${budget()!=null?" w budżecie":""}</button>`:"Brak aktywnych aukcji w tym skanie.")}
+    <details class="card info"><summary>Dane i zasady rankingu</summary>
+      <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
+      <p>Limit bidu to dolna granica wyceny po odjęciu zapasu bezpieczeństwa i transferu. Jeśli ustawisz niższy budżet, limit spadnie. Liczba w kółku to ocena na 100 punktów.</p>
+      <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje tylko postacie, które można przenieść po zakupie bez dopłaty za Express, oraz te na miejscu.</p>
+      <p>„Różnica” to wycena pomniejszona o cenę aukcji i transfer. Wynik nie uwzględnia prowizji przy odsprzedaży.</p>
+      <p>Bidy · <a href="https://exivatrade.com/" rel="noopener" target="_blank">Exiva Trade</a> · Opisy · <a href="https://tibia-wiki.com/en/CharacterBazaar" rel="noopener" target="_blank">Tibia-Wiki</a> · Światy · TibiaData</p>
+    </details>`;
 }
 
 function ruler(a) {
@@ -329,8 +392,8 @@ function ruler(a) {
   const mark = (v, color, width = 3) => v === null ? "" : `<div class="bar" style="left:calc(${at(v)} - ${width / 2}px);width:${width}px;background:${color};top:-4px;bottom:-4px"></div>`;
   return `<div class="wf" style="grid-template-columns:1fr"><div class="track" style="margin:8px 0">
     <div class="bar" style="left:${at(a.value_low)};width:calc(${at(a.value_high)} - ${at(a.value_low)});background:rgba(51,140,237,.35)"></div>
-    ${mark(a.value, "var(--blue)")}${mark(a.max_bid, "var(--accent)")}${mark(a.bid, "#fff", 4)}</div></div>
-    <div class="legend"><span><i style="background:#fff"></i>bid</span><span><i style="background:var(--accent)"></i>maks. zakup</span>
+    ${mark(a.value, "var(--blue)")}${mark(bidLimit(a), "var(--accent)")}${mark(a.bid, "#fff", 4)}</div></div>
+    <div class="legend"><span><i style="background:#fff"></i>bid</span><span><i style="background:var(--accent)"></i>limit bidu</span>
     <span><i style="background:var(--blue)"></i>wartość i przedział</span><span>skala od 0 do ${tc(max)} TC</span></div>`;
 }
 
@@ -357,8 +420,9 @@ function money(a) {
   const margin = DATA.safety_margin[a.confidence] ?? 0;
   return out + line("Wartość rynkowa", `${tc(a.value)} TC`) + line("Przedział", `${tc(a.value_low)} – ${tc(a.value_high)} TC`)
     + line("Różnica po kosztach", gapText(a)) + line("Zapas bezpieczeństwa", `${Math.round(margin * 100)}%`)
-    + line("Maks. zakup = dół przedziału − zapas − transfer", a.max_bid === null ? "brak danych lub transferu" : `${tc(a.max_bid)} TC`)
-    + line("Próg odsprzedaży bez transferu", `${tc(a.resale_breakeven)} TC`)
+    + line("Limit z wyceny po odjęciu transferu", a.max_bid === null ? "brak danych lub transferu" : `${tc(a.max_bid)} TC`)
+    + (offerCap(a)==null?"":line("Limit z budżetu po transferze",coins(offerCap(a))))
+    + line("Z wyceny po prowizji i opłacie za sprzedaż", `${tc(a.resale_breakeven)} TC`)
     + `<p class="small dim" style="margin-top:8px">${esc(a.reason)}</p>`;
 }
 
@@ -379,17 +443,23 @@ function detail(id) {
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
-  return `<p style="margin-bottom:10px"><a href="#ranking">Ranking</a></p>
-    <div class="card"><div class="row between"><div class="row">${ring(a.score)}<div><h2 style="margin:0">${esc(a.name)}</h2>
-      <div class="dim small">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)} · koniec za ${left(a.end_utc)} (${when(a.end_utc)})</div>
-      ${a.value===null?"":`<div><span class="badge">${esc(a.confidence)} wycena</span></div>`}</div></div>${starButton(a.id)}</div>
-      ${statusLine(a)}${flags(a)}
-      ${a.notes ? `<p class="small warn" style="margin-top:8px">${esc(a.notes.replace(/(^|\. )(\S)/g, (_, p, c) => p + c.toUpperCase()))}</p>` : ""}
-      <div class="row wrap" style="margin-top:10px"><a class="btn primary" href="${auctionUrl(a.id)}" target="_blank" rel="noopener">Otwórz na tibia.com</a>${compareButton(a.id)}</div></div>
-    <div class="card"><h3>Cena i maksymalna oferta</h3>${ruler(a)}${money(a)}</div>
+  return `<p class="return"><a href="#${ui.returnTo}">${({ranking:"Ranking",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
+    <div class="card heroDetail"><div class="row between"><div class="row">${ring(a.score)}<div><h2 style="margin:0">${esc(a.name)}</h2>
+      <div class="dim small">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div>
+      <div class="sub">Koniec za ${endsIn(a)} · ${when(a.end_utc)}</div></div></div>${starButton(a.id)}</div>
+      ${mainStats(a)}
+      <div class="row wrap"><a class="btn primary" href="${auctionUrl(a.id)}" target="_blank" rel="noopener">Otwórz na tibia.com</a>${compareButton(a.id)}</div></div>
     ${canWait(a)?priceMode():""}
-    ${routeBlock(a)}
-    <div class="card"><h3>Struktura wyceny (TC)</h3>${structure(a)}</div>
+    <div class="two"><section class="card">
+      <div class="row between"><h3>Cena i limit bidu</h3>${a.value==null?"":`<span class="badge">${esc(a.confidence)} wycena</span>`}</div>
+      ${priceInfo(a)}
+      ${flags(a)}
+      <p class="hint">${a.bid_type==="Current Bid"?"Ostatni odczyt bidu":"Minimum ofertowe bez zarejestrowanego bidu"} · ${when(a.source_at)}. Cena może wzrosnąć.</p>
+    </section>
+    ${routeBlock(a)}</div>
+    ${characterData(a)}
+    <div class="two"><section class="card"><h3>Jak powstał limit</h3>${ruler(a)}${money(a)}</section>
+      <section class="card"><h3>Struktura wyceny (TC)</h3>${structure(a)}</section></div>
     <div class="two"><div class="card"><h3>Ocena ${a.score} / 100</h3>${score}
       <p class="hint">Pokrycie danych w punktacji · ${tc(a.data_pct)}%. Wycena jest orientacyjna.</p></div>
       <div class="card"><h3>Postać</h3><div class="nums" style="grid-template-columns:repeat(2,1fr)">
@@ -399,7 +469,6 @@ function detail(id) {
       ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}</div>
       ${list("Brak na liście ukończonych", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
       ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}</div></div>
-    ${characterData(a)}
     <div class="card"><h3>Historia bidów</h3><div class="chart" data-chart="bids" data-id="${Number(a.id)}"></div>${historyTable(a.bid_history)}</div>
     <div class="card"><h3>Najbliższe transakcje (sprzedane)</h3>${salesTable(a.comps)}</div>
     <div class="card"><h3>Oferty niesprzedane (nie wchodzą do wyceny)</h3>${a.asking
@@ -415,15 +484,15 @@ function historyTable(history) {
 
 const COMPARE = [
   ["Ocena", a => a.score, "max"], ["Bid / minimum", a => a.bid, "min"], ["Wartość", a => a.value, "max"],
-  ["Maks. zakup", a => a.max_bid, "max"], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
+  ["Limit bidu", a => bidLimit(a), null], ["Zapas TC", a=>room(a), "max", signed], ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
   ["Transfer TC", a => a.extra_cost, "min"], ["Razem TC", a => total(a), "min"],
-  ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
+  ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
   ["Limit z budżetu", a => offerCap(a), null], ["Level", a => a.level, "max"], ["Sword", a => a.sword, "max"],
   ["Magic", a => a.magic, "max"], ["Charm", a => a.charm, "max"], ["Boss points", a => a.boss, "max"],
   ["Greater gems", a => a.greater_gems, "max"], ["Gemy", a => a.gems, "max"], ["Mastery", a => a.mastery, "max"],
   ["Soul War",a=>questState(a,"Soul War"),null,esc], ["Primal",a=>questState(a,"Primal Ordeal"),null,esc], ["Quest lines", a => a.quests, null], ["Outfity", a => a.outfits, "max"], ["Mounty", a => a.mounts, "max"],
   ["Zgodność", a => a.transfer, null, v => esc(v)], ["Dane", a => a.confidence, null, v => esc(v)],
-  ["Koniec za", a => left(a.end_utc), null, v => v],
+  ["Koniec za", a => endsIn(a), null, v => v],
 ];
 
 function compare() {
@@ -437,15 +506,19 @@ function compare() {
     const best = better && known.length > 1 && new Set(known).size > 1 ? Math[better](...known) : null;
     return `<tr><td>${label}</td>${values.map(v => `<td class="${v === best && best !== null ? "best" : ""}">${v === null || v === undefined ? "–" : format(v)}</td>`).join("")}</tr>`;
   }).join("");
-  return `<h2>Porównywarka</h2>${priceMode()}${picker}<div class="card scroll"><table class="compare"><tr><th></th>
+  return `<h2>Porównywarka</h2>${priceMode()}${picker}<div class="card scroll compareBox"><table class="compare"><tr><th></th>
     ${chosen.map(a => `<th><a href="#a/${Number(a.id)}">${esc(a.name)}</a><br><button data-compare="${Number(a.id)}" aria-label="Usuń z porównania">✕</button></th>`).join("")}</tr>${rows}</table>
-    <p class="small dim" style="margin-top:8px">Złotym kolorem zaznaczona jest lepsza wartość.</p></div>`;
+    <p class="small dim" style="margin-top:8px">Złoty kolor wyróżnia najlepszy wynik w wierszu. Ujemny zapas oznacza przekroczony limit.</p></div>`;
 }
 
 function closedTable(items) {
+  const result = c => c.status==="pending" ? '<span class="warn">Brak wyniku</span>'
+    : c.status==="cancelled" ? "Anulowana" : c.sold ? '<span class="good">Sprzedana</span>' : "Niesprzedana";
+  const amount = c => c.status==="pending" || c.status==="cancelled" || c.bid==null
+    ? "–" : `<b>${tc(c.bid)}</b>${c.sold ? "" : " (minimum)"}`;
   return `<div class="scroll"><table><tr><th>Postać</th><th>TC</th><th>Wynik</th><th>Lvl</th><th>Sword</th><th>Koniec</th></tr>
-    ${items.map(c => `<tr><td class="who"><a href="${auctionUrl(c.id)}" target="_blank" rel="noopener">${esc(c.name)}</a></td><td><b>${tc(c.bid)}</b>${c.sold ? "" : " (żądane)"}</td>
-    <td>${c.sold ? '<span class="good">sprzedana</span>' : c.status === "cancelled" ? "anulowana" : "niesprzedana"}</td><td>${Number(c.level)}</td><td>${esc(c.sword ?? "?")}</td><td>${day(c.end)}</td></tr>`).join("")}</table></div>`;
+    ${items.map(c => `<tr><td class="who"><a href="${auctionUrl(c.id)}" target="_blank" rel="noopener">${esc(c.name)}</a></td><td>${amount(c)}</td>
+    <td>${result(c)}</td><td>${Number(c.level)}</td><td>${esc(c.sword ?? "?")}</td><td>${day(c.end)}</td></tr>`).join("")}</table></div>`;
 }
 
 function watchList() {
@@ -601,8 +674,8 @@ function bidChart(el) {
   let d = `M${x(t[0])},${f.y(rows[0].bid)}`;
   for (let i = 1; i < rows.length; i++) d += `H${x(t[i])}V${f.y(rows[i].bid)}`;
   d += `H${x(t1)}`;
-  const limit = a.max_bid === null ? "" : `<line x1="${f.pad.l}" x2="${f.w - f.pad.r}" y1="${f.y(a.max_bid)}" y2="${f.y(a.max_bid)}" stroke="var(--accent)" stroke-dasharray="5 4"/>
-    <text x="${f.w - f.pad.r}" y="${f.y(a.max_bid) - 5}" text-anchor="end">maks. zakup</text>`;
+  const limit = bidLimit(a) === null ? "" : `<line x1="${f.pad.l}" x2="${f.w - f.pad.r}" y1="${f.y(bidLimit(a))}" y2="${f.y(bidLimit(a))}" stroke="var(--accent)" stroke-dasharray="5 4"/>
+    <text x="${f.w - f.pad.r}" y="${f.y(bidLimit(a)) - 5}" text-anchor="end">limit bidu</text>`;
   el.innerHTML = `<svg viewBox="0 0 ${f.w} ${f.h}" height="${f.h}" role="img" aria-label="Historia bidów">${f.grid}${limit}
     <path d="${d}" fill="none" stroke="var(--blue)" stroke-width="2"/>
     ${rows.map((r, i) => `<circle cx="${x(t[i])}" cy="${f.y(r.bid)}" r="4" fill="var(--blue)" stroke="var(--card)" stroke-width="2"/>`).join("")}
@@ -631,17 +704,25 @@ function render() {
   const compared = ui.compare.filter(find).length;
   const count = $("#compare-count");
   if (count) count.textContent = compared ? " ("+compared+")" : "";
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.hash === `#${route}`));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.hash === "#"+(route.startsWith("a/")?ui.returnTo:route)));
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
       ? "<h2>Skaner nie zapisał jeszcze danych</h2><p>Uruchom w GitHub Actions workflow „Bazaar Hunter Live” w trybie <b>run</b>, poczekaj kilka minut i odśwież stronę. Nic tu nie jest udawane: bez danych strona zostaje pusta.</p>"
       : `<h2>Nie udało się wczytać danych</h2><p>${esc(loadError)}</p>`);
     return;
   }
+  view.dataset.scan=DATA.generated_at;
+  view.dataset.minutes=timingKey();
   const views = { ranking, compare, watch: watchList, market: marketView, settings };
-  view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (views[route] || ranking)();
+  const expanded=[...view.querySelectorAll("details.fold[open]")].map(el=>el.querySelector("summary").textContent);
+  view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)();
+  for(const el of view.querySelectorAll("details.fold")) if(expanded.includes(el.querySelector("summary").textContent)) el.open=true;
   view.querySelectorAll("[data-chart]").forEach(el => (el.dataset.chart === "market" ? marketChart : bidChart)(el));
-  $("#filters")?.addEventListener("toggle", e => save_("open", e.target.open));
+  $("#filters")?.addEventListener("toggle", e => {
+    if(!e.target.isConnected) return;
+    save_("open", e.target.open);
+    if(!e.target.open) render();
+  });
 }
 
 function toggle(list, id) {
@@ -652,12 +733,20 @@ view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
-  if (d.mode) {
+  if (d.layout) {
+    ui.compact=d.layout==="list"; save_("compact",ui.compact);
+  } else if (d.slice) {
+    const next=d.slice!=="all" && !ui.filters[d.slice];
+    for (const k of ["below","ending","express"]) ui.filters[k]=next && k===d.slice;
+    if (ui.filters.express) ui.filters.regular=ui.filters.unknown=false;
+    if (ui.filters.below) ui.filters.unknown=false;
+    save_("filters",ui.filters);
+  } else if (d.mode) {
     ui.wait = d.mode === "wait";
     save_("wait",ui.wait);
   } else if (d.quick) {
     ui.filters[d.quick] = !ui.filters[d.quick];
-    if (["regular","below"].includes(d.quick) && ui.filters[d.quick]) ui.filters.unknown = false;
+    if (d.quick==="regular" && ui.filters.regular) ui.filters.unknown = ui.filters.express = false;
     save_("filters",ui.filters);
   } else if ("apply" in d) {
     save_("open",false);
@@ -674,6 +763,8 @@ view.addEventListener("click", e => {
     save_("compare", ui.compare);
   } else if (d.band) ui.band = d.band;
   else if ("strong" in d) ui.strong = !ui.strong;
+  else if ("clean" in d) { ui.filters = budget()==null?{}:{budget:budget()}; save_("filters",ui.filters); }
+  else if ("forget" in d) { delete ui.filters.budget; save_("filters",ui.filters); }
   else if ("reset" in d) { ui.filters = {}; save_("filters", ui.filters); }
   else if ("copy" in d) {
     const text = JSON.stringify(scannerSettings(), null, 2) + "\n";
@@ -701,7 +792,7 @@ view.addEventListener("change", e => {
   const el = e.target, d = el.dataset;
   if (d.filter) {
     ui.filters[d.filter] = el.type === "checkbox" ? el.checked : el.value;
-    if (d.filter==="unknown" && el.checked) ui.filters.regular = ui.filters.transfer = ui.filters.below = false;
+    if (d.filter==="unknown" && el.checked) ui.filters.regular = ui.filters.transfer = ui.filters.below = ui.filters.express = false;
     if (d.filter==="transfer" && el.checked) ui.filters.unknown = false;
     save_("filters", ui.filters);
     if (el.type !== "checkbox") return;
@@ -712,22 +803,48 @@ view.addEventListener("change", e => {
   render();
 });
 
-addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
+let lastId=null;
+view.addEventListener("click", e=>{
+ const a=e.target.closest('a[href^="#a/"]');
+ if(a){lastId=Number(a.hash.slice(3));ui.returnTo=["#watch","#compare"].includes(location.hash)?location.hash.slice(1):"ranking";}
+});
+addEventListener("hashchange", e=>{
+  render();
+  const back=new URL(e.oldURL).hash.startsWith("#a/") && (!location.hash||location.hash==="#"+ui.returnTo);
+  const target=back && lastId && view.querySelector('[data-aid="'+lastId+'"]');
+  if(target) target.scrollIntoView({block:"start"}); else scrollTo(0,0);
+});
 let width = innerWidth;
 addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidth; render(); } });
 addEventListener("scroll", () => { $("#tip").style.display = "none"; }, { passive: true });
 
-async function refresh() {
-  const before = DATA?.generated_at;
-  await loadData();
-  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
-  const rankingOpen = ["", "#ranking"].includes(location.hash) && !document.querySelector("#filters[open]");
-  if (!typing && (DATA?.generated_at !== before || !before || rankingOpen || location.hash === "#watch" ||
-      (location.hash.startsWith("#a/") && !live().some(a => location.hash === `#a/${a.id}`)))) render();
+function updateClocks() {
+  if (!DATA || document.hidden) return;
+  const typing = document.activeElement?.matches("input,textarea,select");
+  let expired=false;
+  for (const t of document.querySelectorAll("[data-ends]")) {
+    const ms=Date.parse(t.dataset.ends)-Date.now();
+    t.textContent=left(t.dataset.ends);
+    t.classList.toggle("warn",ms<=86400000);
+    if(ms<=0) expired=true;
+  }
+  if (!typing && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
   else header();
 }
-addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-setInterval(refresh, 5 * 60000);
+function timingKey() {
+  return live().map(a=>a.id+":"+Number(soon(a))+Number(sourceOld(a))).join(",");
+}
+
+let running=null;
+async function refresh() {
+  if (!running) running=loadData().finally(()=>{running=null});
+  await running;
+  if (!DATA || !view.dataset.scan) render();
+  else updateClocks();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) {updateClocks();refresh();} });
+setInterval(updateClocks, 30000);
+setInterval(()=>{if(!document.hidden)refresh()}, 5 * 60000);
 $("#reload").addEventListener("click", async e => {
   const b = e.currentTarget;
   b.disabled = true;
@@ -736,8 +853,8 @@ $("#reload").addEventListener("click", async e => {
 });
 async function boot() {
   const saved = load_("lastScan", null);
-  if (saved?.schema===1 && saved.status?.last_ok && saved.auctions?.every(a=>a.transfer_kind)) DATA = saved;
-  if (!DATA && document.querySelector("meta[name=repository]")) {
+  if (validScan(saved)) DATA=saved;
+  if (document.querySelector("meta[name=repository]")) {
     try { await readData("initial.json"); } catch { /* GitHub remains the primary source */ }
   }
   if (DATA) render();
