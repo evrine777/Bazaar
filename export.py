@@ -32,7 +32,7 @@ def auction(store, row):
     d = json.loads(stored["details"])
     x = features.from_scan(row["level"], row["world"], d)
     out = {k: v for k, v in row.items() if k not in ("comps", "history", "exiva")}
-    out.update(vocation=stored["vocation"], first_seen=stored["first_seen"],
+    out.update(source_at=d.get("source_at"), vocation=stored["vocation"], first_seen=stored["first_seen"],
                magic=x["magic"], shielding=x["shielding"], gems=x["gems"],
                proficiencies=x["proficiencies"], animus=x["animus"], mounts=x["mounts"],
                outfits=x["outfits"], achievements=x["achievements"],
@@ -107,7 +107,7 @@ def market(valuator, level_from, level_to, today):
 
 def build(store, state, rows, valuator, fresh, now):
     weights = scoring.load_weights()
-    watch = set(config.WATCH_IDS)
+    watch = set()
     return {
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -117,7 +117,7 @@ def build(store, state, rows, valuator, fresh, now):
                    "valuation": valuator is not None},
         "criteria": {"target_world": config.TARGET_WORLD, "level_from": config.LEVEL_FROM,
                      "level_to": config.LEVEL_TO, "min_sword": config.MIN_SWORD,
-                     "budget_tc": config.BUDGET_TC, "watch_ids": config.WATCH_IDS},
+                     "budget_tc": None, "watch_ids": []},
         "costs": weights["costs"], "safety_margin": weights["safety_margin"],
         "score_weights": weights["score_weights"],
         "auctions": [auction(store, r) for r in rows],
@@ -128,6 +128,7 @@ def build(store, state, rows, valuator, fresh, now):
 
 
 def write(data, path=PATH):
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
                   default=float)
+    os.replace(path + ".tmp", path)

@@ -90,7 +90,9 @@ def save(path=config.DB_PATH):
             blobs[DASHBOARD] = git("hash-object", "-w", "--stdin",
                                    data=f.read()).stdout.decode().strip()
 
+    before = ""
     if fetch():
+        before = git("rev-parse", "FETCH_HEAD").stdout.decode().strip()
         if DASHBOARD not in blobs:  # przebieg bez eksportu nie kasuje ostatnich danych
             old = git("rev-parse", "-q", "--verify", f"FETCH_HEAD:{DASHBOARD}", check=False)
             if not old.returncode:
@@ -112,7 +114,7 @@ def save(path=config.DB_PATH):
         os.environ.setdefault(f"GIT_{who}_EMAIL", "bazaar-hunter@users.noreply.github.com")
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     commit = git("commit-tree", tree_sha, "-m", f"stan {stamp}").stdout.decode().strip()
-    git("push", "-q", "--force", "origin", f"{commit}:refs/heads/{BRANCH}")
+    git("push", "-q", f"--force-with-lease=refs/heads/{BRANCH}:{before}", "origin", f"{commit}:refs/heads/{BRANCH}")
     print("Historia zapisana")
 
 

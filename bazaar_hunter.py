@@ -27,6 +27,7 @@ import scoring
 from client import Blocked, Client
 from parser import ParseError, parse_details, parse_list
 from store import Store, now
+from live_feed import scan
 
 
 def fetch_details(client, store, auction_id):
@@ -37,7 +38,7 @@ def fetch_details(client, store, auction_id):
     return header
 
 
-def scan(store):
+def official_scan(store):
     client = Client()
     try:
         store.set_worlds(client.worlds())

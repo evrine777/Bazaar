@@ -2,7 +2,7 @@
 """Przebieg automatyczny (GitHub Actions): skan, wycena i alerty na Discordzie.
 
   python monitor.py run    jeden przebieg z alertami
-  python monitor.py test   sprawdza Discord, tibia.com, TibiaData i archiwum
+  python monitor.py test   sprawdza Discord, Exiva Trade, TibiaData i archiwum
 
 Adres webhooka czytany jest tylko ze zmiennej DISCORD_WEBHOOK_URL i nigdy nie trafia
 do logów ani do bazy.
@@ -22,7 +22,8 @@ import bazaar_hunter
 import config
 import export
 from client import Blocked, Client
-from parser import ParseError, parse_details, parse_list
+from parser import ParseError
+from live_feed import Feed
 from store import Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,9 +57,16 @@ def load_settings():
 class Discord:
     def __init__(self, url, session=requests, pause=1.0):
         self.url, self.session, self.pause = url, session, pause
+        self.failed = False
 
     def send(self, content=None, embeds=None):
         """True po potwierdzonym dostarczeniu."""
+        success = self._send(content, embeds) if self.url else False
+        if not success:
+            self.failed = True
+        return success
+
+    def _send(self, content, embeds):
         body = {"content": content or "", "embeds": embeds or [],
                 "allowed_mentions": {"parse": []}}
         for _ in range(4):
@@ -76,6 +84,7 @@ class Discord:
                 time.sleep(min(wait, 60))
                 continue
             if 200 <= r.status_code < 300:
+                print(f"Discord potwierdził przyjęcie wiadomości (HTTP {r.status_code})")
                 time.sleep(self.pause)
                 return True
             print(f"Discord: odpowiedź HTTP {r.status_code}")
@@ -182,9 +191,8 @@ def embed(event):
                  f"Dane do wyceny: {r['confidence']}")
     lines = [
         f"{r['level']} level, sword {r['sword']}, {r['world']}", price, worth,
-        f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])} · "
-        f"greater gems {r['greater_gems']} · mastery {r['mastery']}",
-        f"Transfer: {r['transfer']}",
+        f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])}",
+        f"Transfer: {r['transfer']} · {r.get('cost_note', '')}",
         f"Koniec <t:{end}:R> (<t:{end}:f>)",
     ]
     return {"title": f"{title}: {r['name']}"[:256], "url": AUCTION_URL.format(r["id"]),
@@ -215,18 +223,24 @@ def notify_daily(discord, state, key, text, now):
 
 def scan_safely(store, state, discord, settings, now):
     """True, gdy dane są świeże. Po odmowie dostępu robi przerwę zamiast ponawiać."""
+    if state.get("provider") != "exivatrade-v1":
+        # A previous block of the official site does not apply to a different source.
+        for key in ("blocked_until", "blocked_notified", "fail_notified", "fails"):
+            state.set(key, 0)
+        state.set("provider", "exivatrade-v1")
     until = state.get("blocked_until")
     if until and now < datetime.fromisoformat(until):
         print(f"Przerwa po odmowie dostępu do {until}")
         return False
     try:
-        bazaar_hunter.scan(store)
+        seen = bazaar_hunter.scan(store)
+        state.set("seen_ids", seen)
     except Blocked as e:
         hours = settings["blocked_pause_hours"]
         state.set("blocked_until", (now + timedelta(hours=hours)).isoformat())
         print(f"STOP: {e}")
         notify_daily(discord, state, "blocked_notified",
-                     f"⚠️ tibia.com odmówiła dostępu. Robię {hours} godz. przerwy i nie obchodzę "
+                     f"⚠️ Exiva Trade odmawia dostępu. Robię {hours} godz. przerwy i nie obchodzę "
                      f"blokady.\n`{e}`"[:1900], now)
         return False
     except (ParseError, requests.RequestException) as e:
@@ -269,43 +283,48 @@ def get_valuator(today):
     return fresh
 
 
-def heartbeat(discord, state, settings, live, now):
+def heartbeat(discord, state, settings, rows, now):
     today = now.date().isoformat()
-    if (not settings["heartbeat"] or now.hour < settings["heartbeat_hour_utc"]
-            or state.get("heartbeat_day") == today):
+    previous = state.get("daily_summary")
+    if not settings["heartbeat"] or previous == today:
         return
-    watched = sum(1 for marks in state.sent().values() if "new" in marks)
-    last = state.get("last_ok")
-    seen = f"<t:{int(datetime.fromisoformat(last).timestamp())}:R>" if last else "jeszcze nigdy"
-    if discord.send(content=f"📋 Bazaar Hunter działa. Ostatni udany skan: {seen}. "
-                            f"Trwające aukcje: {live}, łącznie zgłoszone: {watched}."):
-        state.set("heartbeat_day", today)
+    if previous and now.hour < settings["heartbeat_hour_utc"]:
+        return
+    ranked = [r for r in rows if r["transfer"] != "NIE"]
+    lines = [f"📋 **Bazaar Hunter** · {len(rows)} aukcji EK · {sum(r['value'] is not None for r in rows)} wycen",
+             f"Exiva Trade · skan <t:{int(now.timestamp())}:f>"]
+    for r in ranked[:3]:
+        kind = "bid" if r["bid_type"] == "Current Bid" else "minimum"
+        lines.append(f"**{r['name']}** · {r['level']} lvl · sword {r['sword']} · "
+                     f"CP {tc(r['charm'])} · BP {tc(r['boss'])} · {kind} {tc(r['bid'])} TC")
+    if ranked:
+        lines.append("Ranking według punktów. Przed zakupem sprawdź transfer i aktualny bid.")
+    url = os.environ.get("DASHBOARD_URL", "").strip()
+    if url.startswith("https://"):
+        lines.append(f"[Otwórz dashboard]({url})")
+    if discord.send(content="\n".join(lines)):
+        state.set("daily_summary", today)
 
 
 def run(store, discord, settings, now=None, online=True):
     now = now or utcnow()
     state = State(store)
-    started = utcnow().isoformat(timespec="seconds")
-    fresh = scan_safely(store, state, discord, settings, now)
-    if fresh:  # tylko aukcje widziane w tym przebiegu: odwołane nie dostają alertów
-        state.set("seen_ids", [r["auction_id"]
-                               for r in store.rows("last_seen>=?", (started,))])
+    if not scan_safely(store, state, discord, settings, now):
+        print("Brak nowego skanu. Zachowuję ostatnie poprawne dane.")
+        return False
     seen = set(state.get("seen_ids") or [])
     valuator = get_valuator(now.date().isoformat()) if online else None
     rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
-    if fresh:
-        if valuator is None and online:
-            notify_daily(discord, state, "valuation_notified",
-                         "⚠️ Wycena niedostępna (problem z archiwum sprzedaży). "
-                         "Alerty bez cen działają dalej.", now)
-        events = plan(rows, state.sent(), settings, utcnow())
-        print(f"Alerty do wysłania: {len(events)}")
-        print(f"Wysłane: {deliver(discord, state, events, now)}")
-    heartbeat(discord, state, settings, len(seen) if fresh else 0, now)
-    try:  # dane dla dashboardu; błąd tutaj nie może zatrzymać alertów
-        export.write(export.build(store, state, rows, valuator, fresh, now))
-    except Exception as e:
-        print(f"Nie zapisano danych dashboardu: {type(e).__name__}: {e}")
+    export.write(export.build(store, state, rows, valuator, True, now))
+    print(f"Panel: {len(rows)} ofert, wyceniono {sum(r['value'] is not None for r in rows)}")
+    if online and valuator is None:
+        print("::warning::Brak archiwum wycen, publikuję same aukcje")
+    heartbeat(discord, state, settings, rows, now)
+    events = plan(rows, state.sent(), settings, utcnow())
+    print(f"Alerty do wysłania: {len(events)}")
+    done = deliver(discord, state, events, now)
+    print(f"Wysłane: {done}")
+    return done == len(events) and not getattr(discord, "failed", False)
 
 
 def check(discord):
@@ -323,20 +342,15 @@ def check(discord):
     client = Client()
 
     def listing():
-        rows, pages, total = parse_list(client.list_page(1))
-        if rows:
-            _, d = parse_details(client.auction_page(rows[0]["auction_id"]))
-            missing = [k for k in ("sword", "charm_total", "boss_points") if d[k] is None]
-            if missing:
-                raise ParseError("strona aukcji bez pól: " + ", ".join(missing))
-        return f"{total} aukcji pasuje do filtra, strona aukcji czytelna"
+        rows = Feed().listings()
+        return f"{len(rows)} ofert przed weryfikacją profesji"
 
     def archive():
         subprocess.run(["git", "ls-remote", "--exit-code", config.ARCHIVE_REPO, "data"],
                        check=True, capture_output=True, timeout=60)
         return "dostępne"
 
-    step("tibia.com", listing)
+    step("Exiva Trade", listing)
     step("TibiaData (światy)", lambda: f"{len(client.worlds())} światów")
     step("Archiwum sprzedaży", archive)
     text = "🔧 Test Bazaar Hunter\n" + "\n".join(results)
@@ -351,17 +365,13 @@ def main():
         sys.exit("Użycie: python monitor.py run|test")
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url.startswith("https://"):
-        # przed dodaniem sekretu przebiegi z harmonogramu nic nie robią i nie zgłaszają błędu
-        if mode == "run" and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-            print("::warning::Brak sekretu DISCORD_WEBHOOK_URL, pomijam zaplanowany skan")
-            return
-        sys.exit("Brak sekretu DISCORD_WEBHOOK_URL (Settings > Secrets and variables > Actions)")
+        print("::warning::Brak DISCORD_WEBHOOK_URL. Panel zaktualizuje się niezależnie.")
+        url = ""
     discord = Discord(url)
-    store = Store(config.DB_PATH)
-    State(store)
     if mode == "test":
         sys.exit(0 if check(discord) else 1)
-    run(store, discord, load_settings())
+    ok = run(Store(config.DB_PATH), discord, load_settings())
+    sys.exit(0 if ok and url else 1)
 
 
 if __name__ == "__main__":
