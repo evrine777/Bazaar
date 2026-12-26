@@ -1,5 +1,6 @@
 import json
 import unittest
+import requests
 from datetime import datetime, timezone
 
 import auction_details
@@ -90,3 +91,16 @@ class TransferTests(unittest.TestCase):
         self.assertEqual(deny.calls,1)
         self.assertEqual(cached["world_transfer"],READY)
         self.assertIsNone(missing["world_transfer"])
+
+    def test_new_listings_do_not_prevent_later_lookups(self):
+        class Wiki:
+            def get_details(self, row):
+                if row["auction_id"] == 5:
+                    return {"world_transfer": READY}
+                resp = requests.Response()
+                resp.status_code = 404
+                raise requests.HTTPError(response=resp)
+        records = [({"auction_id": i}, {}) for i in range(6)]
+        auction_details.enrich(records, CLOCK, Wiki())
+        self.assertEqual(records[5][1]["world_transfer"], READY)
+        self.assertNotIn("world_transfer", records[0][1])

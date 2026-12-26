@@ -134,7 +134,11 @@ def enrich(records, now, wiki=None):
             print("Tibia-Wiki odmawia dostępu. Kończę pobieranie opisów.")
             break
         except (requests.RequestException, ParseError, UnicodeError, ValueError, AttributeError) as e:
-            errors += 1
-            print(f"Opis {row['auction_id']} niedostępny ({type(e).__name__})")
+            # New auctions may reach the catalogue later. A 404 only affects this ID.
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if status in (401, 403, 429):
+                break
+            errors = 0 if status in (404, 410) else errors + 1
+            print(f"Opis {row['auction_id']} niedostępny ({status or type(e).__name__})")
     known = sum(bool(d.get("world_transfer")) for _,d in records)
     print(f"Tibia-Wiki: terminy transferu {known}/{len(records)}, zapytania o opisy {calls}")
