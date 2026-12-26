@@ -335,3 +335,111 @@ time{font-weight:600;color:var(--text)}
   .brand{gap:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Trzy źródła, zawsze ta sama kolejność. */
+.sortbar .layout button,.pricesLink{width:auto;min-height:38px;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:5px 13px;border-radius:8px;font-size:14px;font-weight:600;white-space:nowrap}
+.pricesLink{color:var(--accent);text-decoration:none}
+.pricesLink.selected{background:#403829}
+.sortbar select{max-width:34%}
+.estimate{font-size:13px;border:0;padding:0 0 7px}
+.estimate a{font-weight:600;text-decoration:none;color:var(--dim)}
+.qCells,.qSources{display:grid;grid-template-columns:1fr 1.17fr 1fr;min-width:0;font-variant-numeric:tabular-nums}
+.qCells{background:#101a29;border-radius:11px;padding:10px 0}
+.qCell{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:3px;text-align:center;padding:0 3px;text-decoration:none;min-width:0;overflow-wrap:anywhere}
+.qCell+.qCell{border-left:1px solid var(--line)}
+.own{--label:var(--accent)}.exiva{--label:#8ac5ff}.exevo{--label:#c6a9fb}
+.qCell span,.qSource a,.qSource>div:first-child{color:var(--label);font-weight:600}
+.qCell span{font-size:12px}
+.qCell i{font-size:11px;font-style:normal}
+.qCell b{color:var(--text);font-size:15px;line-height:1.35;letter-spacing:-.25px}
+.qEmpty b{color:var(--dim);font-size:14px;font-weight:550}
+.qCell small,.qEntry small,.qSource small{display:block;color:var(--dim);font-size:12px}
+.qEntry .qCell small{margin-top:auto}
+.qEntry{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.5fr) minmax(0,.55fr);align-items:center;gap:12px;padding:14px 18px;font-variant-numeric:tabular-nums}
+.qEntry .qCells{background:transparent;padding:0}
+.qEntry .qCell b{font-size:17px}
+.qEntry .qEmpty b{font-size:15px}
+.qPerson,.qTail{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.qPerson .name{display:block;font-size:17px;line-height:1.3}
+.qPerson small{margin-top:3px;font-size:13px}
+.qBid{white-space:nowrap;text-align:right}
+.qTail{justify-content:flex-end}
+.qTail small{text-align:right;font-size:13px}
+.qTail .star{background:none;border:0;padding:0;min-width:38px;font-size:22px}
+.qIntro{background:linear-gradient(100deg,#15263c,#151e2c);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:10px 18px}
+.qIntro h3,.qDetail h3{margin:0;color:var(--text)}
+.qIntro p{font-size:14px;color:var(--dim);margin-top:5px}
+.qIntro .fold summary,.qEdit summary,.qDetail a{color:var(--blue);text-decoration:none;font-size:14px}
+.qIntro .fold summary,.qEdit summary{min-height:32px;line-height:32px;cursor:pointer}
+.qIntro .fold[open]{width:100%}
+.qDetail .row{flex-wrap:wrap;gap:5px}
+.qSources{margin:12px 0;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.qSource{background:#0e1826;padding:14px;border:1px solid var(--line);border-radius:11px;display:flex;flex-direction:column;gap:5px}
+.qSource.own{border-color:#685835}
+.qSource a,.qSource>div{color:var(--label);font-size:15px}
+.qSource b{font-size:21px;letter-spacing:-.3px;overflow-wrap:anywhere}
+.qSource small{font-size:13px}
+.qSource .qDiff{color:var(--text);margin-top:auto}
+.qEdit{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}
+.qEdit .form{margin-top:10px}
+.qEdit label{font-size:14px}
+.qEdit input{margin-top:4px}
+.qEdit [role=status]{font-size:14px;margin-top:8px}
+@media(hover:hover){
+  .qCell:hover span,.estimate a:hover,.qDetail a:hover{text-decoration:underline}
+  .qEntry:hover{border-color:#49617e}
+}
+@media(max-width:949px){
+  .qEntry{grid-template-columns:1fr;position:relative;gap:10px;padding:13px 15px}
+  .qEntry .qCells{background:#101a29;padding:10px 0}
+  .qTail{justify-content:flex-start}
+  .qTail .star{position:absolute;top:3px;right:5px}
+  .qPerson{padding-right:34px}
+  .qEntry .qCell b{font-size:16px}
+  .qEntry .qEmpty b{font-size:14px}
+}
+@media(min-width:710px) and (max-width:949px){
+  .qList{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .qEntry{margin-bottom:0}
+}
+@media(max-width:759px){
+  .sortbar{flex-wrap:wrap;gap:9px}
+  .sortbar select{max-width:62%;width:auto;min-width:0}
+  .layout{width:100%;display:grid;grid-template-columns:.95fr .9fr 1.15fr}
+  .sortbar .layout button,.pricesLink{padding:5px 2px;gap:5px;min-height:39px}
+  .qIntro{padding:12px;gap:4px}
+  .qIntro .fold summary{min-height:32px}
+  .qSources{grid-template-columns:1fr;gap:6px}
+  .qSource{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:5px 9px;padding:12px}
+  .qSource b{text-align:right;font-size:17px}
+  .qSource small{grid-column:span 2}
+  .qSource a,.qSource>div{font-size:14px}
+  .qEdit .form{grid-template-columns:1fr 1fr}
+}
+@media(max-width:370px){
+  .qPerson .name,.qPerson b{font-size:15px}
+  .qCell span{font-size:11px;letter-spacing:-.2px}
+  .qCell b,.qEntry .qCell b{font-size:14px}
+  .qEntry .qEmpty b,.qCell.qEmpty b{font-size:13px}
+  .qCell small{font-size:11px}
+  .qEntry{padding:12px 10px}
+  .qSource{padding:10px 8px;gap:4px}
+  .qSource b{font-size:15px}
+  .qSource a,.qSource>div{font-size:13px}
+  .sortbar select{max-width:58%}
+}
+.qIntro .qImport[open]{width:100%;border-top:1px solid var(--line);padding-top:6px}
+.qIntro .qImport summary{cursor:pointer;line-height:32px;font-size:14px;color:var(--blue)}
+.qImport [role=status]{font-size:14px;margin:9px 0}
+.qImport [role=status] .row{padding:7px 0;border-bottom:1px solid var(--line)}
+.qImport .qLinks{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;margin:12px 0}
+.qImport textarea{display:block;margin-top:6px;padding:8px;resize:vertical}
+.qImport button:disabled{opacity:.5}
+.qImport label{font-size:14px}
+
+@media(max-width:759px){
+  .qIntro>div:first-child{width:100%}
+  .qIntro{padding:10px 12px 6px}
+  .qIntro summary{font-size:13px!important}
+  .qIntro details[open]{padding-bottom:6px}
+}

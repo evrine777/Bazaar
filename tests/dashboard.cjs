@@ -51,6 +51,38 @@ assert(closedTable([{id:5,status:"pending",bid:12345}]).includes("Brak wyniku"))
 DATA.auctions.push({...regular,id:4,end_utc:"2001-01-01T10:00:00Z"});
 assert.equal(find(4),undefined);
 console.log("Pass: budget, transfer, fallback, stale and expired auctions");
+const listing={...regular,name:"Test One",level:811,confidence:"mocna",
+  exiva:{median:45678},exiva_quote:{low:6000,high:30000,label:"arbitrage",access:"account",tc:12345},
+  exevo_quote:{access:"pro"}};
+const baseline=JSON.stringify(listing);
+const before=bidLimit(listing);
+assert.equal(quote(listing,"exiva").tc,null);
+assert.equal(quoteText(quote(listing,"exiva"),true),"6–30 tys.");
+assert.equal(quoteText(quote(listing,"exevo")),"Tylko Pro");
+assert.equal(quote({...listing,exiva_quote:null},"exiva").tc,null);
+assert.equal(quote({...listing,exiva_quote:{tc:0,low:12,high:8}},"exiva").low,null);
+assert(!quoteDetail(listing).includes("względem naszej"));
+assert.equal(quoteLink(listing,"exiva"),"https://exivatrade.com/app.html#auction=1");
+assert.equal(quoteLink(listing,"exevo"),"https://www.exevopan.com/?nicknameFilter=Test%20One");
+for(const v of ["13 100","13,100 TC","13.100","13100"]) assert.equal(parsePortalTC(v),13100);
+for(const v of ["0","-400","12.5k","6–12 tys.","5000 4000","123,12","Bid 12,000","1e5","1,5"]) assert.equal(parsePortalTC(v),null);
+const sample=["Test One","Go to character page","Level 811 - Elite Knight","Minimum Bid","9,999","Estimated price:"];
+const snippet=sample.concat(["11,234","124","Sword"]).join("\\n");
+assert.equal(exevoMatches(snippet,[listing])[0].amount,11234);
+assert.equal(exevoMatches(snippet,[listing,listing]).length,0);
+assert.equal(exevoMatches(snippet.replace("811","810"),[listing]).length,0);
+assert.equal(exevoMatches(snippet.replace("11,234","exclusive for Exevo Pro"),[listing]).length,0);
+assert.equal(exevoMatches(snippet+"\\n"+snippet.replace("11,234","11,235"),[listing]).length,0);
+imported["1.exevo"]={tc:35000,name:"Test One",at:now,end:listing.end_utc};
+assert.equal(quote(listing,"exevo").tc,35000);
+assert.equal(quote({...listing,id:22},"exevo").tc,null);
+assert.equal(quote({...listing,exevo_quote:{tc:31400}},"exevo").tc,31400);
+assert(quoteDetail(listing).includes("względem naszej"));
+assert.equal(bidLimit(listing),before);
+assert.equal(JSON.stringify(listing),baseline);
+delete imported["1.exevo"];
+console.log("Pass: independent sources, missing quotes, price import, validation, auction identity");
+
 if(input) {
   assert(validScan(input));
   assert(!validScan({...input,auctions:[...input.auctions,null]}));
@@ -67,6 +99,15 @@ if(input) {
     const pages = [ranking(),marketView(),compare(),watchList(),settings(),...rows.map(a=>detail(a.id))];
     ui.compact=true;
     pages.push(ranking());
+    location.hash="#wyceny";
+    const prices=ranking();
+    pages.push(prices);
+    if(rows.length) {
+      for(const token of ["Nasz model", "Exevo Pan", "Exiva Trade", "Import z Exevo Pan"])
+        assert(prices.includes(token));
+      assert.equal((prices.match(/class="card qEntry"/g)||[]).length,rows.length);
+    }
+    location.hash="";
     for(const html of pages) {
       assert(!/undefined|NaN|\\[object Object\\]/.test(html));
     }

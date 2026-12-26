@@ -16,6 +16,16 @@ Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) po
 ## Dashboard
 Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
 
+### Wyceny trzech źródeł
+
+Widok **Wyceny** w rankingu (adres z końcówką `#wyceny`) zestawia wartości bez transferu. Kliknięcie nazwy postaci otwiera pełne kwoty, daty i różnice względem naszego modelu. Kolumny źródeł prowadzą do odpowiedniej oferty. Dane opcjonalne nie zmieniają wyceny Bazaar Hunter, punktacji, kolejności, limitu, budżetu ani alertów.
+
+- **Nasz model** korzysta z historii transakcji. Przy braku wyceny panel nie uzupełnia jej danymi z innego serwisu.
+- **Exiva Trade** zwraca przy aukcji cenę lub przedział i ocenę. Dokładna cena może wymagać zalogowania. Mediany dla grup leveli pozostają wyłącznie statystyką rynku.
+- **Exevo Pan** udostępnia pole Estimated price na karcie aukcji. Skaner odczytuje publiczny HTML po sprawdzeniu robots.txt. Przy odmowie dostępu kończy próbę. Oznaczenie Pro wymaga potwierdzenia dla danej aukcji. W razie braku odczytu panel może zachować ostatnią potwierdzoną informację o ograniczeniu przez maksymalnie 48 godzin. Brak danych nie oznacza zera ani wymogu Pro.
+
+Przy cenach widocznych po zalogowaniu możesz wkleić kwotę w szczegółach postaci. **Import z Exevo Pan** przyjmuje również tekst anglojęzycznych kart z polem Estimated price. Przed zapisem sprawdź dopasowanie po nazwie i levelu. Panel pomija niejednoznaczne dopasowania, ukryte kwoty i powtórzenia z różnymi cenami. Przechowuje wyłącznie kwotę i informacje identyfikujące wpis w pamięci lokalnej przeglądarki. Dane wklejone nie są wysyłane do GitHuba ani na Discord. Publiczna dokładna cena ma pierwszeństwo. Wpisy dotyczą tylko jednej aukcji i są usuwane przy otwarciu strony po jej zakończeniu.
+
 ## Jak czytać ranking
 
 - **Limit bidu** uwzględnia wycenę, margines bezpieczeństwa i wybrany transfer. Gdy budżet po odjęciu transferu jest niższy, to on wyznacza limit. **Zapas** to limit pomniejszony o ostatni bid lub minimum.

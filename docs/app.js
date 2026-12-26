@@ -1,5 +1,5 @@
 "use strict";
-/* Dashboard Bazaar Hunter. Jedyne źródło danych to data.json zapisany przez skaner. */
+/* Dashboard Bazaar Hunter. Skan i prywatne ustawienia wyświetlania. */
 
 const $ = (s, el = document) => el.querySelector(s);
 const view = $("#view");
@@ -22,6 +22,8 @@ function save_(key, value) {
 }
 
 let DATA = null;
+// A confirmed restriction may outlast one failed public fetch. Never cache portal prices this way.
+const verifiedPro = new Map();
 let loadError = "";
 const ui = {
   wait: load_("wait", false), compact: load_("compact",false), returnTo:"ranking",
@@ -59,6 +61,11 @@ async function readData(url) {
     if (!r.ok) throw new Error(r.status === 404 ? "brak" : `HTTP ${r.status}`);
     const data = await r.json();
     if (!validScan(data)) throw new Error("nieznany format danych");
+    for(const a of data.auctions) {
+      if(a.exevo_quote?.access==="pro" && Number.isFinite(Date.parse(a.exevo_quote.at)))
+        verifiedPro.set(a.id,{at:a.exevo_quote.at,end:a.end_utc,name:a.name});
+      else if(a.exevo_quote?.tc) verifiedPro.delete(a.id);
+    }
     if (!DATA || Date.parse(data.generated_at) >= Date.parse(DATA.generated_at)) DATA = data;
   } finally { clearTimeout(timer); }
 }
@@ -300,6 +307,221 @@ function priceInfo(a) {
     <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>`;
 }
 
+/* Independent prices for a single listing. No budget or scoring inputs here. */
+const QUOTES = {own:"Nasz model", exiva:"Exiva Trade", exevo:"Exevo Pan"};
+const exivaLabels = {cheap:"Tanio", arbitrage:"Bardzo tanio", expensive:"Drogo", fair:"Cena rynkowa", uncertain:"Mało danych"};
+const priceNumber = v => Number.isSafeInteger(v) && v>0 ? v : null;
+const quoteLink = (a,key) => key==="exevo"
+  ? "https://www.exevopan.com/?nicknameFilter="+encodeURIComponent(a.name)
+  : key==="exiva" ? "https://exivatrade.com/app.html#auction="+Number(a.id) : "#a/"+Number(a.id);
+const outside = 'target="_blank" rel="noopener noreferrer"';
+const quoteKey = (a,provider) => `${Number(a.id)}.${provider}`;
+const localPrices = load_("portalPrices", {});
+const imported = localPrices && typeof localPrices==="object" && !Array.isArray(localPrices) ? localPrices : {};
+function quote(a,key) {
+  if(key==="own") return {tc:priceNumber(a.value), low:priceNumber(a.value_low),
+    high:priceNumber(a.value_high), at:DATA.generated_at};
+  const source=a[key+"_quote"] || {};
+  const seen=verifiedPro.get(a.id);
+  if(key==="exevo" && !source.access && !source.tc && seen && seen.end===a.end_utc &&
+      seen.name===a.name && Date.now()-Date.parse(seen.at)<48*3600000 &&
+      Date.now()>=Date.parse(seen.at) && !imported[quoteKey(a,key)])
+    return {access:"pro",at:seen.at,previous:true};
+  const v=source.access ? null : priceNumber(source.tc);
+  const local=imported[quoteKey(a,key)];
+  const saved=!v && priceNumber(local?.tc) && local.end===a.end_utc &&
+    local.name===a.name && Number.isFinite(Date.parse(local.at)) && Date.parse(local.at)<=Date.now()+60000;
+  const bounds=priceNumber(source.low) && priceNumber(source.high) && source.low<source.high;
+  return {tc:saved?local.tc:v, saved:!!saved, access:source.access,
+    low:bounds?source.low:null, high:bounds?source.high:null,
+    label:key==="exiva" && Object.hasOwn(exivaLabels,source.label)?exivaLabels[source.label]:"",
+    at:saved?local.at:source.at};
+}
+
+function quoteText(q,short=false) {
+  if(q.tc) return tc(q.tc);
+  if(q.low && q.high) {
+    if(short && q.low%1000===0 && q.high%1000===0) return `${tc(q.low/1000)}–${tc(q.high/1000)} tys.`;
+    return `${tc(q.low)}–${tc(q.high)}`;
+  }
+  if(q.access==="pro") return "Tylko Pro";
+  if(q.access==="account") return "Zaloguj się";
+  if(q.access==="plan") return "Płatny plan";
+  return "Brak danych";
+}
+function quoteNote(q,key,a) {
+  if(key==="own") return q.tc?esc(a.confidence || "Wycena"):"Brak wyceny";
+  if(q.saved) return "Zapis lokalny";
+  if(q.previous) return "Sprawdzono "+day(q.at).slice(0,5);
+  if(q.label) return esc(q.label);
+  if(q.tc) return "Wycena";
+  if(q.low) return "Przedział";
+  return "Otwórz ↗";
+}
+function miniQuotes(a,extended=false) {
+  return `<div class="qCells">${Object.keys(QUOTES).map(key=>{
+    const q=quote(a,key), label=QUOTES[key], tip=quoteText(q);
+    const amount=q.tc || q.low;
+    return `<a class="qCell ${key} ${amount?"":"qEmpty"}" href="${quoteLink(a,key)}" ${key==="own"?"":outside}
+      title="${esc(label+" · "+tip+(amount?" TC":"")+" · "+a.name)}">
+      <span>${label}${key==="own"?"":' <i aria-hidden="true">↗</i>'}</span>
+      <b>${quoteText(q,!extended || innerWidth<950)}</b>${extended || q.saved ? `<small>${quoteNote(q,key,a)}</small>`:""}</a>`;
+  }).join("")}</div>`;
+}
+function quoteRows(rows) {
+  return `<div class="qList">${rows.map(a=>`<article class="card qEntry" data-aid="${Number(a.id)}">
+    <div class="qPerson"><div><a class="name" href="#a/${Number(a.id)}">${esc(a.name)}</a>
+      <small>${Number(a.level)} lvl · Sword ${tc(a.sword)} · ${esc(a.world)}</small></div>
+      <div class="qBid"><small>${priceType(a)}</small><b>${coins(a.bid)}</b></div></div>
+    ${miniQuotes(a,true)}
+    <div class="qTail"><small>Koniec za ${endsIn(a)}</small>${starButton(a.id)}</div></article>`).join("")}</div>`;
+}
+function quoteIntro() {
+  return `<section class="card qIntro">
+    <div><h3>Wartość w TC · bez transferu</h3><p>Wyceny portali nie wpływają na ranking, limit bidu ani alerty.</p></div>
+    <details class="fold"><summary>Jak czytać ceny?</summary>
+      <p>Pod naszą kwotą widać pewność wyceny. Exiva Trade podaje kwotę lub przedział oraz własną ocenę ceny aukcji. Naciśnij nazwę portalu, żeby sprawdzić szczegóły. Dokładna wycena może wymagać konta w Exiva lub Exevo Pro.</p>
+      <p>„Brak danych” oznacza brak odczytu. Kwotę widoczną po zalogowaniu możesz wkleić prywatnie w szczegółach postaci.</p>
+    </details>${bulkForm()}</section>`;
+}
+function quoteDetail(a) {
+  const sources=Object.entries(QUOTES).map(([key,title])=>{
+    const q=quote(a,key), self=key==="own", amount=q.tc||q.low;
+    const label=self?title:`<a href="${quoteLink(a,key)}" ${outside}>${title} ↗</a>`;
+    const notes=[];
+    if(q.tc && q.low && q.high) notes.push(`${tc(q.low)}–${tc(q.high)} TC`);
+    if(!q.tc && q.low) notes.push("Przedział");
+    if(self && q.tc) notes.push(esc(a.confidence || "Model własny"));
+    if(q.label) notes.push(esc(q.label));
+    if(q.saved) notes.push("Zapis lokalny");
+    else if(q.previous) notes.push("Ostatni odczyt");
+    else if(q.access==="account") notes.push("Dokładna cena po zalogowaniu");
+    else if(q.access==="plan") notes.push("Kwota w płatnym planie");
+    if(!amount && !q.access) notes.push(self?"Brak naszej wyceny":"Nie udało się odczytać ceny");
+    if(Number.isFinite(Date.parse(q.at))) notes.push(q.access==="pro" && !q.saved?day(q.at):when(q.at));
+    const delta=!self && q.tc && priceNumber(a.value) ? q.tc-a.value : null;
+    return `<div class="qSource ${key}">
+      <div>${label}</div><b>${quoteText(q)}${amount?" TC":""}</b>
+      <small>${notes.join(" · ")}</small>
+      ${delta==null?"":`<small class="qDiff">${signed(delta)} TC względem naszej</small>`}
+    </div>`;
+  }).join("");
+  return `<section class="card qDetail"><div class="row between"><h3>Wyceny postaci</h3><a href="#wyceny">Wszystkie wyceny</a></div>
+    <div class="qSources">${sources}</div>
+    <p class="hint">Porównanie bez kosztu transferu. Ceny z portali nie zmieniają limitu, punktacji ani alertów.</p>
+    ${priceForm(a)}</section>`;
+}
+function priceForm(a) {
+  const fields=["exiva","exevo"].map(key=>{
+    const q=quote(a,key);
+    if(q.tc && !q.saved) return "";
+    return `<label>${QUOTES[key]} · TC<input inputmode="numeric" autocomplete="off" maxlength="24"
+      data-price="${key}" placeholder="Wklej kwotę" value="${q.saved?q.tc:""}"></label>`;
+  }).join("");
+  if(!fields) return "";
+  return `<details class="qEdit"><summary>Wklej wycenę z konta</summary>
+    <p class="hint">Wklej samą kwotę widoczną w portalu dla ${esc(a.name)}. Zapis zostaje w tej przeglądarce do końca aukcji. Puste pole usuwa zapis.</p>
+    <form data-prices="${Number(a.id)}"><div class="form">${fields}</div>
+    <button class="primary" type="submit">Zapisz na tym urządzeniu</button><p class="warn" role="status"></p></form></details>`;
+}
+function parsePortalTC(text) {
+  const s=text.trim().replace(/\s*TC$/i,"").trim();
+  if(!/^(?:\d{1,9}|\d{1,3}([,.\s])\d{3}(?:\1\d{3})?)$/.test(s)) return null;
+  return priceNumber(Number(s.replace(/[,\s.]/g,"")));
+}
+/* Decode only visible, labelled prices. Never retain the clipboard text. */
+function exevoListPage(page) {
+  const c=DATA.criteria;
+  return `https://www.exevopan.com/?vocation=1&skillKey=sword&minLevel=${Number(c.level_from)}&minSkill=${Number(c.min_sword)}&maxLevel=${Number(c.level_to)}&currentPage=${page}`;
+}
+function bulkForm() {
+  const pages=Array.from({length:Math.max(1,Math.ceil(baseRows().length/10))},(_,i)=>
+    `<a href="${exevoListPage(i+1)}" ${outside}>Strona ${i+1} ↗</a>`).join(" ");
+  return `<details class="qImport"><summary>Import z Exevo Pan</summary>
+    <p>Jeśli widzisz kwoty w Exevo Pan, skopiuj tekst kart z angielskiej wersji listy i wklej poniżej. Panel dopasuje postacie po nazwie i levelu. Przed zapisem sprawdź wyniki.</p>
+    <div class="qLinks">${pages}</div>
+    <form data-bulk="exevo">
+      <label>Tekst z listy aukcji<textarea rows="3" maxlength="160000" placeholder="Wklej karty z polem Estimated price"></textarea></label>
+      <div role="status"></div>
+      <button class="primary" type="submit" disabled>Zapisz wyceny lokalnie</button>
+    </form></details>`;
+}
+function exevoMatches(text,rows) {
+  const found=new Map(), skip=new Set();
+  const lines=text.split(/\r?\n/).map(x=>x.replace(/\s+/g," ").trim()).filter(Boolean);
+  let current=null;
+  for(let i=0;i<lines.length;i++) {
+    const level=lines[i].match(/^Level (\d+) [-–] (.*)$/i);
+    if(level) {
+      const name=lines[i-1]==="Go to character page"?lines[i-2]:lines[i-1];
+      const candidates=rows.filter(a=>a.name===name && a.level===+level[1]);
+      current=/^(?:Elite )?Knight$/i.test(level[2]) && candidates.length===1 ? candidates[0] : null;
+      continue;
+    }
+    const label=lines[i].match(/^Estimated price:\s*(.*)$/i);
+    if(!current || !label) continue;
+    const a=current;
+    current=null;
+    const raw=(label[1]||lines[i+1]||"").replace(/^Tibia Coin\s+/,"");
+    const amount=parsePortalTC(raw);
+    const q=quote(a,"exevo");
+    if(!amount || (q.tc && !q.saved)) continue;
+    if(found.has(a.id) && found.get(a.id).amount!==amount) skip.add(a.id);
+    found.set(a.id,{a,amount});
+  }
+  return [...found.values()].filter(x=>!skip.has(x.a.id));
+}
+view.addEventListener("input",e=>{
+  const form=e.target.form;
+  if(!form?.dataset.bulk) return;
+  const matches=exevoMatches(e.target.value,live());
+  $('button',form).disabled=!matches.length;
+  $('[role="status"]',form).innerHTML=matches.length?
+    matches.map(({a,amount})=>`<div class="row between"><span>${esc(a.name)} · ${Number(a.level)}</span><b>${coins(amount)}</b></div>`).join(""):
+    "Brak pasujących kwot. Sprawdź język strony i czy widać liczby przy Estimated price.";
+});
+function persistQuotes(next,error) {
+  try { localStorage.setItem("bh.portalPrices",JSON.stringify(next)); }
+  catch {error.textContent="Przeglądarka zablokowała zapis.";return;}
+  for(const key of Object.keys(imported)) delete imported[key];
+  Object.assign(imported,next);
+  render();
+}
+
+
+view.addEventListener("submit",e=>{
+  const form=e.target;
+  if(form.dataset.bulk) {
+    e.preventDefault();
+    const matches=exevoMatches($('textarea',form).value,live());
+    if(!matches.length) return;
+    const next={...imported};
+    for(const {a,amount} of matches)
+      next[quoteKey(a,"exevo")]={tc:amount,name:a.name,at:new Date().toISOString(),end:a.end_utc};
+    persistQuotes(next,$('[role="status"]',form));
+    return;
+  }
+  if(!form.dataset.prices) return;
+  e.preventDefault();
+  const a=find(Number(form.dataset.prices));
+  const error=$('[role="status"]',form);
+  if(!a){error.textContent="Aukcja jest już nieaktywna.";return;}
+  const next={...imported};
+  for (const field of form.querySelectorAll("input[data-price]")) {
+    const key=quoteKey(a,field.dataset.price);
+    if(!field.value.trim()){delete next[key];continue;}
+    const amount=parsePortalTC(field.value);
+    if(!amount){error.textContent="Wklej jedną pełną kwotę w TC, np. 12 500.";field.focus();return;}
+    if(next[key]?.tc!==amount) next[key]={tc:amount,name:a.name,at:new Date().toISOString(),end:a.end_utc};
+  }
+  persistQuotes(next,error);
+});
+for(const [key,q] of Object.entries(imported)) {
+  if(!(Date.parse(q?.end)>Date.now())) delete imported[key];
+}
+save_("portalPrices",imported);
+
+
 function card(a) {
   const tone=verdict(a)[0];
   return `<article class="card listing ${tone==="yes"?"deal":""}" data-aid="${Number(a.id)}">
@@ -310,7 +532,8 @@ function card(a) {
     <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
     ${mainStats(a)}
     ${priceInfo(a)}
-    <div class="estimate"><span>Wycena ${coins(a.value)}</span><span>${a.gap_tc==null?"":"Różnica "+signed(a.gap_tc)+" TC"}</span></div>
+    <div class="estimate"><a href="#wyceny">Wyceny · TC</a><span>${a.gap_tc==null?"":"Różnica po transferze "+signed(a.gap_tc)+" TC"}</span></div>
+    ${miniQuotes(a)}
     ${flags(a)}
     <div class="actions">${compareButton(a.id)}<a class="btn" href="#a/${Number(a.id)}">Szczegóły</a></div>
   </article>`;
@@ -342,6 +565,7 @@ function filterForm() {
 }
 
 function ranking() {
+  const prices=location.hash==='#wyceny';
   const all=live(), filtered=all.filter(a=>matches(a,true));
   const slices={all:()=>true, below:underMax, ending:soon, express:canWait};
   const slice=Object.keys(slices).find(k=>k!=="all" && ui.filters[k]) || "all";
@@ -351,30 +575,32 @@ function ranking() {
   const toggle=(id,label)=>`<button data-quick="${id}" aria-pressed="${!!ui.filters[id]}">${label}</button>`;
   const n=Object.entries(ui.filters).filter(([k,v])=>!(k in slices) && k!=="budget" && v!=="" && v!==false && v!=null).length;
   const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}</b></button>`;
-  const grid=rows=>`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
-  const split=ui.sort==="score";
+  const grid=rows=>prices?quoteRows(rows):`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
+  const split=!prices && ui.sort==="score";
   const main=split?shown.filter(a=>a.value!=null):shown;
   const unvalued=split?shown.filter(a=>a.value==null):[];
   const known=all.filter(a=>a.transfer==="TAK" && a.extra_cost!=null).length;
-  const style=(id,label,icon)=>`<button data-layout="${id}" aria-label="${label}" title="${label}" aria-pressed="${ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg></button>`;
+  const style=(id,label,icon)=>`<button data-layout="${id}" aria-label="${label}" title="${label}" aria-pressed="${!prices && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
   return `<section class="controls">
-    ${priceMode()}
+    ${prices?"":priceMode()}
     <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i budżet${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>${filterForm()}</details>
     <div class="quick">${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}</div>
     ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
     <div class="metrics" role="group" aria-label="Wybierz grupę aukcji">${kpi("all",n||budget()!=null?"Po filtrach":"Wszystkie")}${kpi("below","W limicie")}${kpi("ending","Do 24 h")}${kpi("express",ui.wait?"Czekanie":"Express")}</div>
     </section>
-    <div class="row between sortbar"><h2>Ranking <span>${shown.length}</span></h2>
+    <div class="row between sortbar"><h2>${prices?"Wyceny":"Ranking"} <span>${shown.length}</span></h2>
       <select aria-label="Sortowanie" data-sort>${options}</select>
       <div class="layout" role="group" aria-label="Widok">
         ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
         ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
+        <a href="#wyceny" class="pricesLink ${prices?"selected":""}" ${prices?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Wyceny</a>
       </div>
     </div>
+    ${prices?quoteIntro():""}
     ${slice==="express"?'<p class="hint beforeList">Aukcje wymagające Expressu przy transferze od razu po zakupie.</p>':""}
     ${slice==="below"?'<p class="hint beforeList">Cena z ostatniego skanu mieści się w limicie bidu. Sprawdź aktualną licytację przed zakupem.</p>':""}
     ${main.length?grid(main):""}
-    ${unvalued.length?`<h3 class="group">Bez wyceny (${unvalued.length})</h3>${grid(unvalued)}`:""}
+    ${unvalued.length?`<h3 class="group">Bez naszej wyceny (${unvalued.length})</h3>${grid(unvalued)}`:""}
     ${shown.length?"":empty(all.length?`Brak aukcji dla tego wyboru. <button data-clean>Pokaż wszystkie${budget()!=null?" w budżecie":""}</button>`:"Brak aktywnych aukcji w tym skanie.")}
     <details class="card info"><summary>Dane i zasady rankingu</summary>
       <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
@@ -443,7 +669,7 @@ function detail(id) {
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
-  return `<p class="return"><a href="#${ui.returnTo}">${({ranking:"Ranking",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
+  return `<p class="return"><a href="#${ui.returnTo}">${({ranking:"Ranking",wyceny:"Wyceny",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
     <div class="card heroDetail"><div class="row between"><div class="row">${ring(a.score)}<div><h2 style="margin:0">${esc(a.name)}</h2>
       <div class="dim small">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div>
       <div class="sub">Koniec za ${endsIn(a)} · ${when(a.end_utc)}</div></div></div>${starButton(a.id)}</div>
@@ -457,6 +683,7 @@ function detail(id) {
       <p class="hint">${a.bid_type==="Current Bid"?"Ostatni odczyt bidu":"Minimum ofertowe bez zarejestrowanego bidu"} · ${when(a.source_at)}. Cena może wzrosnąć.</p>
     </section>
     ${routeBlock(a)}</div>
+    ${quoteDetail(a)}
     ${characterData(a)}
     <div class="two"><section class="card"><h3>Jak powstał limit</h3>${ruler(a)}${money(a)}</section>
       <section class="card"><h3>Struktura wyceny (TC)</h3>${structure(a)}</section></div>
@@ -483,7 +710,11 @@ function historyTable(history) {
 }
 
 const COMPARE = [
-  ["Ocena", a => a.score, "max"], ["Bid / minimum", a => a.bid, "min"], ["Wartość", a => a.value, "max"],
+  ["Ocena", a => a.score, "max"], ["Bid / minimum", a => a.bid, "min"], ["Nasz model", a => a.value, "max"],
+  ...["exiva","exevo"].map(key=>[QUOTES[key], a => a, null, a => {
+    const q=quote(a,key);
+    return `<a href="${quoteLink(a,key)}" ${outside}>${quoteText(q,true)} ↗</a><br><small>${quoteNote(q,key,a)}</small>`;
+  }]),
   ["Limit bidu", a => bidLimit(a), null], ["Zapas TC", a=>room(a), "max", signed], ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
   ["Transfer TC", a => a.extra_cost, "min"], ["Razem TC", a => total(a), "min"],
   ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
@@ -553,7 +784,7 @@ function marketView() {
         return `<tr><td>${month(r.month)}</td><td>${tc(r.n)}</td><td><b>${tc(r.median)}</b></td><td>${u ? tc(u.n) : "–"}</td><td>${u ? tc(u.median) : "–"}</td></tr>`; }).join("")}</table></div></div>
     <div class="card"><h3>Sword a cena, ostatnie 90 dni (transakcje)</h3>${bySword(band.by_sword)}</div>
     <div class="card"><h3>Ostatnie sprzedaże, sword 123+</h3>${salesTable(band.recent)}</div>
-    ${band.exiva ? `<div class="card"><h3>Punkt odniesienia: Exiva Trade</h3><p>Mediana wszystkich EK ${esc(band.label)} bez względu na skille: <b>${tc(band.exiva.median)} TC</b> (${tc(band.exiva.n)} sprzedaży, ${esc(band.exiva.as_of)}).
+    ${band.exiva ? `<div class="card"><h3>Mediana grupy · Exiva Trade</h3><p>Mediana wszystkich EK ${esc(band.label)} bez względu na skille: <b>${tc(band.exiva.median)} TC</b> (${tc(band.exiva.n)} sprzedaży, ${esc(band.exiva.as_of)}).
       <a href="https://exivatrade.com/" target="_blank" rel="noopener">exivatrade.com</a>, CC BY 4.0.</p></div>` : ""}
     <div class="card"><h3>Zakończone aukcje widziane przez Twój skaner</h3>${mine.length ? closedTable(mine.slice(0, 50)) : `<p class="dim">Jeszcze żadna się nie zakończyła od uruchomienia skanera.</p>`}</div>`;
 }
@@ -692,7 +923,7 @@ function header() {
   $("#freshness").textContent = last ? `Skan ${when(last)} · co 3 h` : "Skaner nie wykonał jeszcze udanego skanu";
   if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
   else if (age > 240) banner.push("Dane mają ponad 4 godziny. Sprawdź zakładkę Actions na GitHubie.");
-  if (!DATA.status.valuation) banner.push("Wycena jest niedostępna, więc aukcje nie mają cen szacowanych.");
+  if (!DATA.status.valuation) banner.push("Brak naszej wyceny w ostatnim skanie. Wyceny portali są niezależne.");
   if (loadError) banner.push("Brak nowego odczytu z GitHuba. Wyświetlam ostatni zapisany skan.");
   $("#banner").innerHTML = banner.map(t => `<div class="note">${esc(t)}</div>`).join("");
 }
@@ -704,7 +935,8 @@ function render() {
   const compared = ui.compare.filter(find).length;
   const count = $("#compare-count");
   if (count) count.textContent = compared ? " ("+compared+")" : "";
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.hash === "#"+(route.startsWith("a/")?ui.returnTo:route)));
+  const navPage=route.startsWith("a/")?ui.returnTo:route;
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(navPage==="wyceny"?"ranking":navPage)));
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
       ? "<h2>Skaner nie zapisał jeszcze danych</h2><p>Uruchom w GitHub Actions workflow „Bazaar Hunter Live” w trybie <b>run</b>, poczekaj kilka minut i odśwież stronę. Nic tu nie jest udawane: bez danych strona zostaje pusta.</p>"
@@ -713,7 +945,7 @@ function render() {
   }
   view.dataset.scan=DATA.generated_at;
   view.dataset.minutes=timingKey();
-  const views = { ranking, compare, watch: watchList, market: marketView, settings };
+  const views = { ranking, wyceny:ranking, compare, watch: watchList, market: marketView, settings };
   const expanded=[...view.querySelectorAll("details.fold[open]")].map(el=>el.querySelector("summary").textContent);
   view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)();
   for(const el of view.querySelectorAll("details.fold")) if(expanded.includes(el.querySelector("summary").textContent)) el.open=true;
@@ -735,6 +967,7 @@ view.addEventListener("click", e => {
   const d = b.dataset;
   if (d.layout) {
     ui.compact=d.layout==="list"; save_("compact",ui.compact);
+    if(location.hash==="#wyceny"){location.hash="ranking";return;}
   } else if (d.slice) {
     const next=d.slice!=="all" && !ui.filters[d.slice];
     for (const k of ["below","ending","express"]) ui.filters[k]=next && k===d.slice;
@@ -750,7 +983,7 @@ view.addEventListener("click", e => {
     save_("filters",ui.filters);
   } else if ("apply" in d) {
     save_("open",false);
-    if (location.hash !== "#ranking") location.hash = "ranking";
+    if (!["#ranking","#wyceny"].includes(location.hash)) location.hash = "ranking";
   } else if (d.watch) {
     const id = +d.watch, on = watched().has(id);
     ui.watch.add = ui.watch.add.filter(x => x !== id);
@@ -806,7 +1039,7 @@ view.addEventListener("change", e => {
 let lastId=null;
 view.addEventListener("click", e=>{
  const a=e.target.closest('a[href^="#a/"]');
- if(a){lastId=Number(a.hash.slice(3));ui.returnTo=["#watch","#compare"].includes(location.hash)?location.hash.slice(1):"ranking";}
+ if(a){lastId=Number(a.hash.slice(3));if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny"].includes(location.hash)?location.hash.slice(1):"ranking";}
 });
 addEventListener("hashchange", e=>{
   render();
@@ -828,7 +1061,7 @@ function updateClocks() {
     t.classList.toggle("warn",ms<=86400000);
     if(ms<=0) expired=true;
   }
-  if (!typing && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
+  if (!typing && !view.querySelector(".qEdit[open],.qImport[open]") && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
   else header();
 }
 function timingKey() {
