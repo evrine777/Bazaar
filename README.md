@@ -4,22 +4,17 @@ Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na 
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Co 30 minut skan i alerty na Discordzie, bez Twojego komputera. Instrukcja krok po kroku jest
-w osobnym dokumencie. W skrócie: publiczne repozytorium, pliki z tego folderu,
-`.github/workflows/bazaar.yml` (kopia: `workflow_do_wklejenia.txt`), sekret `DISCORD_WEBHOOK_URL`,
-potem Actions > Bazaar Hunter > Run workflow > `test`.
+Aktywny workflow **Bazaar Hunter Live** (\`.github/workflows/hunter-live.yml\`) pobiera aktualne aukcje z publicznego API Exiva Trade co 3 godziny i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Automat wysyła dzienne podsumowanie i alerty o kwalifikujących się okazjach, zmianach bidów oraz zbliżającym się końcu zgłoszonych aukcji. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|
-| `monitor.py` | jeden przebieg: skan, wycena, alerty, przerwa po odmowie dostępu |
-| `state.py` | zapis bazy w gałęzi `bazaar-data` (jeden commit, kopia z poprzedniego dnia) |
-| `alerts.json` | progi i częstość alertów |
+| \`live_feed.py\` | publiczne aktualne aukcje i szczegóły Exiva Trade |
+| \`monitor.py\` | wycena i alerty Discord |
+| \`state.py\` | zachowanie historii i ostatniego poprawnego data.json w gałęzi bazaar-data |
+| \`alerts.json\` | progi alertów |
 
 ## Dashboard
-Folder `docs/` to strona dla GitHub Pages (Settings > Pages > Deploy from a branch > `main` / `/docs`).
-Czyta `data.json` z gałęzi `bazaar-data`, który `export.py` zapisuje po każdym przebiegu.
-Kryteria, budżet i obserwowane: `settings.json`. Lokalnie: po `python monitor.py run` skopiuj
-`data.json` do `docs/` i uruchom `python -m http.server -d docs`.
+Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
 
 ## Start na własnym komputerze
     pip install -r requirements.txt
@@ -74,31 +69,17 @@ Wynik jest lekko optymistyczny: okno i siłę korekty rynkowej dobrałem na tych
 Zwykła mediana dla podobnego level i sword myli się o ok. 20%.
 
 ## Ograniczenia
-- Strona aukcji ucina długie listy. Liczby gemów, proficiencies i quest lines biorę razem
-  z dopiskiem "(N more entries)". Mastery i greater gems liczę z widocznej części (tak samo
-  w archiwum przy uczeniu). Część nazw questów bywa niewidoczna i jest oznaczona jako "nie wiadomo".
-  Nie pobieram kolejnych stron list.
-- Questy nie wchodzą do wartości w TC (w archiwum często ich brakuje). Liczą się jako potencjał w ocenie.
-- "Potencjał" to fakty (nieukończone questy, wolne charm points), bez przypisanej ceny.
-- Hirelingi, store items, imbuements, mapa i bestiary nie wchodzą do modelu.
+- Bieżące aukcje i dane CP/BP ze źródła Exiva Trade. Charm points to suma wydanych i dostępnych punktów, gdy obie liczby są dostępne.
+- Darmowe API nie udostępnia pełnych informacji o gemach, weapon mastery, questach i indywidualnym terminie transferu. Nieznane pola pozostają nieznane. Questy nie są warunkiem zakupu.
+- Szacowany koszt transferu i możliwość transferu wymagają potwierdzenia w grze.
+- Wycena jest orientacyjna, na podstawie historycznych sprzedaży. Brak wystarczających porównań oznacza brak wyceny.
+- Historia bidów obejmuje kolejne odczyty skanera. Ceny zakończonych aukcji są dodawane wyłącznie po potwierdzeniu wyniku.
+- Przy odmowie dostępu lub błędzie źródła skaner zachowuje ostatni udany odczyt. Nie obchodzi blokad.
 
-## Źródła danych
-| Źródło | Co daje | Stan sprawdzenia (24.12.2026) |
-|---|---|---|
-| tibia.com/charactertrade | trwające aukcje i szczegóły | Skaner NIE był uruchomiony na żywo. Parser sprawdzony na zapisanych stronach. |
-| api.tibiadata.com/v4/worlds | PvP, BattlEye, typ transferu | Pola sprawdzone w kodzie API; brak wywołania na żywo. |
-| GitHub tibiagram, gałąź `data` | zakończone aukcje od 03.2026 | 13 909 transakcji Knightów. Dane osoby trzeciej, brak pliku licencji: na własny użytek. |
-| [Exiva Trade](https://exivatrade.com/) (CC BY 4.0) | mediana EK w przedziale 100 level | Tylko tło. Pobieranie ze strony nie sprawdzone na żywo; w razie porażki kopia z 23.12.2026, ważna 60 dni. |
-| [TibiaWiki: transfer](https://tibia.fandom.com/wiki/Character_World_Transfer) | 750 TC, express 1500 TC | Sprawdź w Tibii przed zakupem. |
-| [TibiaWiki: aukcje](https://tibia.fandom.com/wiki/Character_Auctions) | 50 TC opłaty, 12% prowizji | jw. |
-
-Mediany archiwum dla Knightów 700-999 zgadzają się z Exiva Trade z dokładnością do kilku procent.
-
-## Zasady dostępu
-- Skaner czyta robots.txt, robi przerwy 3 s i zatrzymuje się przy 403 lub wyzwaniu anty-botowym.
-  Nie udaje przeglądarki i nie obchodzi blokad.
-- Nie potwierdziłem, czy regulamin CipSoft pozwala na automatyczne pobieranie ze strony.
-  Sprawdź Tibia Rules lub zapytaj supportu przed pracą ciągłą.
+## Źródła
+- [Exiva Trade](https://exivatrade.com/) (bieżące aukcje i szczegóły oraz mediany rynkowe)
+- [TibiaData](https://api.tibiadata.com/v4/worlds) (dane światów)
+- [tibiagram](https://github.com/humbertogontijo/tibiagram/tree/data) (archiwum do modelu wyceny)
 
 ## Testy
     python -m unittest -v

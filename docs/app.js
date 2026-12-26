@@ -34,25 +34,43 @@ function repository() {
     const owner = location.hostname.split(".")[0];
     return `${owner}/${location.pathname.split("/")[1] || location.hostname}`;
   }
-  return DATA?.repository || null;
+  return document.querySelector("meta[name=repository]")?.content || DATA?.repository || null;
+}
+
+async function readData(url) {
+  const request = new AbortController();
+  const timer = setTimeout(() => request.abort(), 12000);
+  try {
+    const r = await fetch(url, {cache: "no-store", headers: url.startsWith("https://api.github.com/") ? {Accept:"application/vnd.github.raw+json"} : {}, credentials: "same-origin", signal: request.signal});
+    if (!r.ok) throw new Error(r.status === 404 ? "brak" : `HTTP ${r.status}`);
+    const data = await r.json();
+    if (data.schema !== 1 || !Array.isArray(data.auctions) || !data.status?.last_ok ||
+        !Number.isFinite(Date.parse(data.generated_at))) throw new Error("nieznany format danych");
+    if (!DATA || Date.parse(data.generated_at) >= Date.parse(DATA.generated_at)) DATA = data;
+  } finally { clearTimeout(timer); }
 }
 
 async function loadData() {
-  const hosted = location.hostname.endsWith(".github.io");
-  const url = hosted ? `https://raw.githubusercontent.com/${repository()}/bazaar-data/data.json` : "data.json";
+  const repo = repository();
+  const url = repo ? `https://raw.githubusercontent.com/${repo}/bazaar-data/data.json` : "data.json";
   try {
-    const r = await fetch(`${url}?t=${Math.floor(Date.now() / 60000)}`, { cache: "no-store" });
-    if (!r.ok) throw new Error(r.status === 404 ? "brak" : `HTTP ${r.status}`);
-    const data = await r.json();
-    if (data.schema !== 1) throw new Error("nieznany format danych");
-    DATA = data;
-    // po zapisaniu na GitHubie lokalne poprawki listy obserwowanych stają się zbędne
-    const saved = data.criteria.watch_ids;
-    ui.watch.add = ui.watch.add.filter(id => !saved.includes(id));
-    ui.watch.remove = ui.watch.remove.filter(id => saved.includes(id));
+    try {
+      await readData(`${url}?v=${Math.floor(Date.now()/300000)}`);
+    } catch (error) {
+      if (!repo) throw error;
+      await readData(`https://api.github.com/repos/${repo}/contents/data.json?ref=bazaar-data`);
+    }
     loadError = "";
+    save_("lastScan", DATA);
   } catch (e) {
     loadError = e.message;
+    if (!DATA) {
+      const saved = load_("lastScan", null);
+      if (saved?.schema === 1 && Array.isArray(saved.auctions) && saved.status?.last_ok) DATA = saved;
+      if (document.querySelector("meta[name=repository]")) {
+        try { await readData("initial.json"); } catch { /* use the last valid scan */ }
+      }
+    }
   }
 }
 
@@ -77,6 +95,8 @@ const SORTS = {
   gap: ["Różnica %", (a, b) => (b.gap_pct ?? -1e9) - (a.gap_pct ?? -1e9)],
   end: ["Koniec", (a, b) => a.end_utc.localeCompare(b.end_utc)],
   bid: ["Najtańsze", (a, b) => (a.bid ?? 1e12) - (b.bid ?? 1e12)],
+  boss: ["Boss points", (a, b) => (b.boss ?? -1) - (a.boss ?? -1)],
+  charm: ["Charm points", (a, b) => (b.charm ?? -1) - (a.charm ?? -1)],
   sword: ["Sword", (a, b) => (b.sword ?? 0) - (a.sword ?? 0)],
 };
 
@@ -125,11 +145,12 @@ function card(a) {
       <a class="name" href="#a/${Number(a.id)}">${esc(a.name)}</a>
       <div class="small dim">${Number(a.level)} lvl · sword ${esc(a.sword ?? "?")} · ${esc(a.world)}</div>
       <div>${badges(a)}</div></div></div>${starButton(a.id)}</div>
+    <div class="skills"><span>Charm <b>${tc(a.charm)}</b></span><span>Boss <b>${tc(a.boss)}</b></span><span>Z transferem <b>${tc(total(a))} TC</b></span></div>
     <div class="nums">
       <div><small>${a.bid_type === "Current Bid" ? "Aktualny bid" : "Minimalna oferta"}</small><b>${tc(a.bid)} TC</b></div>
-      <div><small>Wartość szacowana</small><b>${a.value === null ? "—" : tc(a.value) + " TC"}</b></div>
-      <div><small>Maks. zakup</small><b>${a.max_bid === null ? "—" : tc(a.max_bid) + " TC"}</b></div>
-      <div><small>Różnica po kosztach</small><b>${a.gap_tc === null ? "—" : gapText(a)}</b></div>
+      <div><small>Wartość szacowana</small><b>${a.value === null ? "–" : tc(a.value) + " TC"}</b></div>
+      <div><small>Maks. zakup</small><b>${a.max_bid === null ? "–" : tc(a.max_bid) + " TC"}</b></div>
+      <div><small>Różnica po kosztach</small><b>${a.gap_tc === null ? "–" : gapText(a)}</b></div>
     </div>
     <div class="row between wrap"><span class="small dim">⏱ ${left(a.end_utc)} · ${when(a.end_utc)}</span>
       <span class="row">${compareButton(a.id)}<a class="btn" href="#a/${Number(a.id)}">Szczegóły</a></span></div>
@@ -143,7 +164,7 @@ function filterForm() {
   return `<div class="form">${field("budget", "Budżet TC (z transferem)", budget())}${field("levelMin", "Level od", f.levelMin)}
     ${field("levelMax", "Level do", f.levelMax)}${field("sword", "Sword min.", f.sword)}${field("charm", "Charm min.", f.charm)}
     ${field("boss", "Boss points min.", f.boss)}
-    <label class="check"><input type="checkbox" data-filter="transfer" ${f.transfer ? "checked" : ""}>Tylko z transferem</label>
+    <label class="check"><input type="checkbox" data-filter="transfer" ${f.transfer ? "checked" : ""}>Tylko potwierdzony transfer</label>
     <label class="check"><input type="checkbox" data-filter="below" ${f.below ? "checked" : ""}>Tylko poniżej maks.</label></div>
     <button data-reset>Wyczyść filtry</button>`;
 }
@@ -159,6 +180,8 @@ function ranking() {
     <div class="kpi"><b>${shown.length}</b><small>pasuje do filtrów</small></div>
     <div class="kpi"><b>${all.filter(underMax).length}</b><small>poniżej maks. oferty</small></div>
     <div class="kpi"><b>${soon}</b><small>kończy się w 24 h</small></div></div>
+    <div class="source"><span>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+ · ${esc(DATA.criteria.target_world)}</span>
+      <a href="https://exivatrade.com/" target="_blank" rel="noopener">Exiva Trade</a></div>
     <details class="card" ${load_("open", false) ? "open" : ""} id="filters"><summary>Filtry i budżet</summary>${filterForm()}</details>
     <div class="row between wrap" style="margin-bottom:12px"><h2>Ranking aukcji</h2><select data-sort style="width:auto">${options}</select></div>
     ${shown.length ? `<div class="grid">${shown.map(card).join("")}</div>`
@@ -212,7 +235,7 @@ function salesTable(sales) {
 }
 
 function detail(id) {
-  const a = find(id);
+  const a = live().find(x => x.id === id);
   if (!a) return empty(`Tej aukcji nie ma wśród trwających. <a href="#ranking">Wróć do rankingu</a>`);
   const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
   const weights = DATA.score_weights, sum = Object.values(weights).filter(v => typeof v === "number").reduce((x, y) => x + y, 0);
@@ -222,7 +245,7 @@ function detail(id) {
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
-  return `<p style="margin-bottom:10px"><a href="#ranking">← Ranking</a></p>
+  return `<p style="margin-bottom:10px"><a href="#ranking">Ranking</a></p>
     <div class="card"><div class="row between"><div class="row">${ring(a.score)}<div><h2 style="margin:0">${esc(a.name)}</h2>
       <div class="dim small">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)} · koniec za ${left(a.end_utc)} (${when(a.end_utc)})</div>
       <div>${badges(a)}</div></div></div>${starButton(a.id)}</div>
@@ -231,13 +254,15 @@ function detail(id) {
     <div class="two"><div class="card"><h3>Cena i maksymalna oferta</h3>${ruler(a)}${money(a)}</div>
       <div class="card"><h3>Struktura wyceny (TC)</h3>${structure(a)}</div></div>
     <div class="two"><div class="card"><h3>Ocena ${a.score} / 100</h3>${score}
-      <p class="small dim">Transfer: ${esc(a.transfer_info)}</p></div>
+      <p class="small dim">Transfer: ${esc(a.transfer_info)}</p>
+      <p class="small dim">Odczyt ceny w Exiva Trade · ${when(a.source_at)}</p>
+      <p class="small dim">Brak danych o gemach, mastery i questach. Wycena jest orientacyjna.</p></div>
       <div class="card"><h3>Postać</h3><div class="nums" style="grid-template-columns:repeat(2,1fr)">
       ${stat("Sword", esc(a.sword ?? "?"))}${stat("Magic / shielding", `${esc(a.magic ?? "?")} / ${esc(a.shielding ?? "?")}`)}
       ${stat("Charm points", tc(a.charm))}${stat("Boss points", tc(a.boss))}
       ${stat("Gemy (greater)", `${esc(a.gems ?? "?")} (${esc(a.greater_gems ?? "?")})`)}${stat("Mastery / proficiencies", `${esc(a.mastery ?? "?")} / ${esc(a.proficiencies ?? "?")}`)}
       ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}</div>
-      ${list("Potencjał, nieukończone ważne questy", a.missing_quests)}${list("Nie wiadomo (lista ucięta)", a.unknown_quests)}
+      ${list("Potencjał, nieukończone ważne questy", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
       ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}</div></div>
     <div class="card"><h3>Historia bidów</h3><div class="chart" data-chart="bids" data-id="${Number(a.id)}"></div>${historyTable(a.bid_history)}</div>
     <div class="card"><h3>Najbliższe transakcje (sprzedane)</h3>${salesTable(a.comps)}</div>
@@ -272,7 +297,7 @@ function compare() {
   const rows = COMPARE.map(([label, get, better, format = tc]) => {
     const values = chosen.map(get), known = values.filter(v => typeof v === "number");
     const best = better && known.length > 1 && new Set(known).size > 1 ? Math[better](...known) : null;
-    return `<tr><td>${label}</td>${values.map(v => `<td class="${v === best && best !== null ? "best" : ""}">${v === null || v === undefined ? "—" : format(v)}</td>`).join("")}</tr>`;
+    return `<tr><td>${label}</td>${values.map(v => `<td class="${v === best && best !== null ? "best" : ""}">${v === null || v === undefined ? "–" : format(v)}</td>`).join("")}</tr>`;
   }).join("");
   return `<h2>Porównywarka</h2>${picker}<div class="card scroll"><table class="compare"><tr><th></th>
     ${chosen.map(a => `<th><a href="#a/${Number(a.id)}">${esc(a.name)}</a><br><button data-compare="${Number(a.id)}" aria-label="Usuń z porównania">✕</button></th>`).join("")}</tr>${rows}</table>
@@ -295,7 +320,7 @@ function watchList() {
     ${done.length ? `<div class="card" style="margin-top:12px"><h3>Zakończone</h3>${closedTable(done)}</div>` : ""}
     ${gone.length ? `<div class="card" style="margin-top:12px"><p class="dim">Bez danych w skanerze (czeka na wynik albo wypadła z kryteriów):</p>
       ${gone.map(id => `<div class="line"><a href="${auctionUrl(id)}" target="_blank" rel="noopener">aukcja ${Number(id)}</a><button data-watch="${Number(id)}">Usuń</button></div>`).join("")}</div>` : ""}
-    <p class="small dim" style="margin-top:12px">Gwiazdki zapisują się na tym urządzeniu. Żeby dostawać o nich alerty na Discordzie i widzieć je wszędzie, zapisz je w <a href="#settings">ustawieniach skanera</a>.</p>`;
+    <p class="small dim" style="margin-top:12px">Gwiazdki zapisują się na tym urządzeniu. Discord wysyła alerty według ustawień skanera.</p>`;
 }
 
 function marketView() {
@@ -314,7 +339,7 @@ function marketView() {
       <div class="chart" data-chart="market"></div>
       <div class="scroll"><table><tr><th>Miesiąc</th><th>Sprz.</th><th>Mediana</th><th>Niesp.</th><th>Żądane</th></tr>
       ${[...band.series[key]].reverse().map(r => { const u = band.asking[key].find(x => x.month === r.month);
-        return `<tr><td>${month(r.month)}</td><td>${tc(r.n)}</td><td><b>${tc(r.median)}</b></td><td>${u ? tc(u.n) : "—"}</td><td>${u ? tc(u.median) : "—"}</td></tr>`; }).join("")}</table></div></div>
+        return `<tr><td>${month(r.month)}</td><td>${tc(r.n)}</td><td><b>${tc(r.median)}</b></td><td>${u ? tc(u.n) : "–"}</td><td>${u ? tc(u.median) : "–"}</td></tr>`; }).join("")}</table></div></div>
     <div class="card"><h3>Sword a cena, ostatnie 90 dni (transakcje)</h3>${bySword(band.by_sword)}</div>
     <div class="card"><h3>Ostatnie sprzedaże, sword 123+</h3>${salesTable(band.recent)}</div>
     ${band.exiva ? `<div class="card"><h3>Punkt odniesienia: Exiva Trade</h3><p>Mediana wszystkich EK ${esc(band.label)} bez względu na skille: <b>${tc(band.exiva.median)} TC</b> (${tc(band.exiva.n)} sprzedaży, ${esc(band.exiva.as_of)}).
@@ -342,8 +367,7 @@ function scannerSettings() {
     _opis: "Kryteria wyszukiwania i budżet. Najwygodniej zmieniać z dashboardu (zakładka Ustawienia).",
     target_world: String(c.target_world || "Celesta").trim(),
     level_from: int(c.level_from, 700), level_to: int(c.level_to, 1000), min_sword: int(c.min_sword, 0),
-    budget_tc: num(c.budget_tc) === null ? null : int(c.budget_tc),
-    watch_ids: [...watched()],
+    budget_tc: null, watch_ids: [],
   };
 }
 
@@ -364,8 +388,8 @@ function settings() {
     <div class="card"><h3>Filtry widoku i budżet (tylko to urządzenie, działa od razu)</h3>${filterForm()}</div>
     <div class="card"><h3>Kryteria skanera i alertów</h3>
       <p class="small dim" style="margin-bottom:10px">Ta strona nie może sama zapisać zmian w repozytorium i nie prosi o hasło ani token. Skopiuj ustawienia i wklej je na GitHubie. Zadziałają przy następnym przebiegu.</p>
-      <div class="form">${input("target_world", "Świat docelowy", "text")}${input("level_from", "Szukaj od level")}${input("level_to", "do level")}${input("min_sword", "Sword min. (0 = dowolny)")}${input("budget_tc", "Budżet alertów TC")}</div>
-      <p class="small" style="margin-bottom:8px">Obserwowane do zapisania: <b>${s.watch_ids.length}</b></p>
+      <div class="form">${input("target_world", "Świat docelowy", "text")}${input("level_from", "Szukaj od level")}${input("level_to", "do level")}${input("min_sword", "Sword min. (0 = dowolny)")}</div>
+      <p class="small" style="margin-bottom:8px">Budżet i obserwowane zostają na tym urządzeniu. Plik na GitHubie zawiera wyłącznie publiczne kryteria.</p>
       ${problem ? `<p class="bad">${problem}</p>` : `<ol style="margin:0 0 10px 18px" class="small"><li>Skopiuj.</li><li>Otwórz plik na GitHubie, zaznacz całą treść i wklej.</li><li>Kliknij „Commit changes”.</li></ol>
       <div class="row wrap"><button class="primary" data-copy>1. Kopiuj ustawienia</button>
       ${edit("settings.json") ? `<a class="btn" href="${esc(edit("settings.json"))}" target="_blank" rel="noopener">2. Otwórz settings.json</a>` : ""}</div>
@@ -455,10 +479,10 @@ function header() {
   const last = DATA.status.last_ok;
   const age = last ? Math.round((Date.now() - new Date(last)) / 60000) : null;
   $("#freshness").textContent = last ? `Ostatni skan ${when(last)} (${age < 60 ? `${age} min` : `${Math.round(age / 60)} h`} temu)` : "Skaner nie wykonał jeszcze udanego skanu";
-  if (!DATA.status.fresh) banner.push("Ostatni przebieg nie pobrał danych z tibia.com. Widzisz starsze dane.");
-  else if (age > 120) banner.push("Dane mają ponad 2 godziny. Sprawdź zakładkę Actions na GitHubie.");
+  if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
+  else if (age > 240) banner.push("Dane mają ponad 4 godziny. Sprawdź zakładkę Actions na GitHubie.");
   if (!DATA.status.valuation) banner.push("Wycena jest niedostępna, więc aukcje nie mają cen szacowanych.");
-  if (loadError) banner.push(`Nie udało się odświeżyć danych (${loadError}).`);
+  if (loadError) banner.push("Brak nowego odczytu z GitHuba. Wyświetlam ostatni zapisany skan.");
   $("#banner").innerHTML = banner.map(t => `<div class="note">${esc(t)}</div>`).join("");
 }
 
@@ -469,7 +493,7 @@ function render() {
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.hash === `#${route}`));
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
-      ? "<h2>Skaner nie zapisał jeszcze danych</h2><p>Uruchom w GitHub Actions workflow „Bazaar Hunter” w trybie <b>run</b>, poczekaj kilka minut i odśwież stronę. Nic tu nie jest udawane: bez danych strona zostaje pusta.</p>"
+      ? "<h2>Skaner nie zapisał jeszcze danych</h2><p>Uruchom w GitHub Actions workflow „Bazaar Hunter Live” w trybie <b>run</b>, poczekaj kilka minut i odśwież stronę. Nic tu nie jest udawane: bez danych strona zostaje pusta.</p>"
       : `<h2>Nie udało się wczytać danych</h2><p>${esc(loadError)}</p>`);
     return;
   }
@@ -530,9 +554,17 @@ async function refresh() {
   const before = DATA?.generated_at;
   await loadData();
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
-  if (!typing && (DATA?.generated_at !== before || !before)) render();
+  const rankingOpen = ["", "#ranking"].includes(location.hash) && !document.querySelector("#filters[open]");
+  if (!typing && (DATA?.generated_at !== before || !before || rankingOpen || location.hash === "#watch" ||
+      (location.hash.startsWith("#a/") && !live().some(a => location.hash === `#a/${a.id}`)))) render();
   else header();
 }
 addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 setInterval(refresh, 5 * 60000);
+$("#reload").addEventListener("click", async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  b.textContent = "Wczytuję…";
+  try { await refresh(); } finally { b.disabled = false; b.textContent = "Odśwież"; }
+});
 loadData().then(render);

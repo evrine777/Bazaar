@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://raw.githubusercontent.com https://api.github.com; style-src 'self' 'unsafe-inline'">
 <meta name="theme-color" content="#0f1117">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,7 +16,7 @@
 <body>
 <header>
   <div class="brand"><img src="icon.png" alt="" width="34" height="34"><div>
-    <h1>Bazaar Hunter</h1><p id="freshness">Wczytuję dane…</p></div></div>
+    <h1>Bazaar Hunter</h1><p id="freshness" role="status">Wczytuję dane…</p></div><button id="reload">Odśwież</button></div>
   <nav id="nav">
     <a href="#ranking"><span>🏆</span>Ranking</a>
     <a href="#compare"><span>⚖️</span>Porównaj</a>
