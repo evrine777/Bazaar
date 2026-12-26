@@ -21,6 +21,7 @@ import requests
 import bazaar_hunter
 import config
 import export
+import portal_quotes
 from client import Blocked, Client
 from parser import ParseError
 from live_feed import Feed
@@ -324,7 +325,10 @@ def run(store, discord, settings, now=None, online=True):
     seen = set(state.get("seen_ids") or [])
     valuator = get_valuator(now.date().isoformat()) if online else None
     rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
-    export.write(export.build(store, state, rows, valuator, True, now))
+    dashboard = export.build(store, state, rows, valuator, True, now)
+    if online:
+        portal_quotes.add_exevo(dashboard)
+    export.write(dashboard)
     print(f"Panel: {len(rows)} ofert, wyceniono {sum(r['value'] is not None for r in rows)}")
     if online and valuator is None:
         print("::warning::Brak archiwum wycen, publikuję same aukcje")

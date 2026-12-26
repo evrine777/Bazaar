@@ -44,7 +44,8 @@ def auction(store, row):
                gem_list=d.get("gems"),
                comps=[trim(s) for s in row["comps"]],
                previous_sales=[trim(s) for s in row["history"]],
-               exiva=row["exiva"], bid_history=bid_history(store, row["id"]))
+               exiva=row["exiva"], exiva_quote=d.get("exiva_quote") or {},
+               bid_history=bid_history(store, row["id"]))
     return out
 
 

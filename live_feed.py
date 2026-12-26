@@ -8,6 +8,7 @@ import requests
 
 import config
 import auction_details
+from portal_quotes import exiva_quote
 from client import Blocked, Client
 from parser import ParseError
 
@@ -166,6 +167,8 @@ def scan(store, client=None, now=None):
             if d["sword"] is None or d["sword"] < config.MIN_SWORD:
                 continue
             d["source_at"] = stamp(it["last_scraped_at"]).isoformat()
+            # Refresh from the same listing as the bid, even when skills are cached.
+            d["exiva_quote"] = exiva_quote(it)
             records.append((h, d))
         if valid and not records:
             raise ParseError("Brak potwierdzenia skilla sword w danych")
