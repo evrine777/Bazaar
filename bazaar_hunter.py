@@ -24,6 +24,7 @@ import exiva
 import features
 import report
 import scoring
+import transfer
 from client import Blocked, Client
 from parser import ParseError, parse_details, parse_list
 from store import Store, now
@@ -125,13 +126,27 @@ def evaluate(row, worlds, valuator, weights, online=True):
     v = valuator.value(x) if valuator else {
         "value": None, "low": None, "high": None, "confidence": None, "reason": "brak archiwum",
         "comps": [], "asking": None, "effects": [], "structure": None}
-    extra, cost_note = scoring.transfer_cost(row["world"], config.TARGET_WORLD,
-                                             d["world_transfer"], weights["costs"])
-    money = scoring.money(v, row["bid"], extra, ok, weights)
     end = datetime.fromisoformat(row["end"])
-    hours = (end - datetime.now(timezone.utc)).total_seconds() / 3600
-    points, parts, coverage = scoring.score(x, d.get("charm_available"), v, money["gap_pct"],
-                                            ok, weights, hours)
+    clock = datetime.now(timezone.utc)
+    hours = (end - clock).total_seconds() / 3600
+    route = transfer.quote(row["world"], config.TARGET_WORLD, d.get("world_transfer"),
+                           weights["costs"], end=end, now=clock, allowed=ok)
+    # Match the model's archived feature caps, but show and rank the full counts.
+    ranked = dict(x)
+    if d.get("gems") is not None:
+        ranked["greater_gems"] = sum(g["gem"].startswith("Greater") for g in d["gems"])
+    if d.get("proficiencies") is not None:
+        ranked["mastery"] = sum(w["mastery"] is True for w in d["proficiencies"])
+
+    def scenario(cost):
+        money = scoring.money(v, row["bid"], cost, ok, weights)
+        points, parts, coverage = scoring.score(ranked, d.get("charm_available"), v,
+                                                money["gap_pct"], ok, weights, hours)
+        total = row["bid"] + cost if cost is not None and row["bid"] is not None else None
+        return dict(**money, score=points, parts=parts, data_pct=coverage, extra_cost=cost, total_tc=total)
+
+    immediate = scenario(route["extra_cost"])
+    waiting = scenario(weights["costs"]["transfer"]) if route["transfer_kind"] == "express" else None
     missing, unknown = scoring.key_quests(
         d.get("quest_lines"), (d.get("hidden") or {}).get("quest_lines"), weights["key_quests"])
     notes = []
@@ -142,20 +157,17 @@ def evaluate(row, worlds, valuator, weights, online=True):
             notes.append("to bieżący bid, nie cena końcowa")
         if ok is None:
             notes.append("transfer niepotwierdzony")
-        if money["max_bid"] is not None and row["bid"] and row["bid"] > money["max_bid"]:
-            notes.append("oferta już przekracza zalecane maksimum")
         if hours > 24:
             notes.append(f"do końca {hours / 24:.1f} dnia".replace(".", ",") + ", bid może mocno wzrosnąć")
     return {
-        "score": points, "data_pct": coverage, "id": row["auction_id"], "name": row["name"],
+        **route, **immediate, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
-        "boss": x["boss"], "greater_gems": x["greater_gems"], "mastery": x["mastery"],
+        "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
         "quests": x["quests"], "bid_type": row["bid_type"], "bid": row["bid"],
-        "extra_cost": extra, "cost_note": cost_note,
-        "value": v["value"], "value_low": v["low"], "value_high": v["high"], **money,
+        "value": v["value"], "value_low": v["low"], "value_high": v["high"],
         "confidence": v["confidence"] or "brak wyceny", "reason": v["reason"],
         "transfer": {True: "TAK", False: "NIE", None: "?"}[ok], "transfer_info": why,
-        "end_utc": row["end"], "notes": "; ".join(notes), "parts": parts,
+        "end_utc": row["end"], "notes": ". ".join(notes),
         "effects": v["effects"], "structure": v.get("structure"), "braki": ", ".join(d.get("missing", [])), "comps": v["comps"][:5], "asking": v["asking"],
         "missing_quests": missing, "unknown_quests": unknown,
         "exiva": exiva.reference(row["level"], fetch=online),

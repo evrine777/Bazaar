@@ -7,6 +7,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 
 import config
+import auction_details
 from client import Blocked, Client
 from parser import ParseError
 
@@ -161,7 +162,7 @@ def scan(store, client=None, now=None):
                         doc = client.get(f"/auctions/{aid}")
                     except (requests.RequestException, ParseError):
                         print(f"Brak szczegółów aukcji {aid}, ponowię przy kolejnym skanie")
-                d = details(it, doc)
+                d = {**d, **details(it, doc)}
             if d["sword"] is None or d["sword"] < config.MIN_SWORD:
                 continue
             d["source_at"] = stamp(it["last_scraped_at"]).isoformat()
@@ -170,6 +171,7 @@ def scan(store, client=None, now=None):
             raise ParseError("Brak potwierdzenia skilla sword w danych")
     except (TypeError, KeyError, ValueError, AttributeError) as exc:
         raise ParseError(f"Zmieniony format Exiva Trade ({type(exc).__name__})") from exc
+    auction_details.enrich(records, now)
     for h, d in records:
         store.save(h)
         store.save_details(h["auction_id"], d)

@@ -128,7 +128,7 @@ def attractive(r, settings):
     if r["id"] in settings["watch_ids"]:
         return True
     budget = settings["budget_tc"]
-    if r["transfer"] == "NIE" or (budget is not None and r["bid"] + r.get("extra_cost", 0) > budget):
+    if r["transfer"] != "TAK" or (budget is not None and r["bid"] + r.get("extra_cost", 0) > budget):
         return False
     if r["value"] is None:
         return settings["include_unvalued"] and r["score"] >= settings["unvalued_min_score"]
@@ -154,7 +154,7 @@ def plan(rows, sent, settings, now):
                 new.append({"row": r, "type": kind, "marks": keys, "previous": None})
             continue
         watched = r["id"] in settings["watch_ids"]
-        if not watched and (r["transfer"] == "NIE" or "above" in marks):
+        if not watched and (r["transfer"] != "TAK" or "above" in marks):
             continue
         above = r["max_bid"] is not None and r["bid"] > r["max_bid"]
         keys, kind = [], None
@@ -176,6 +176,12 @@ def tc(value):
     return "?" if value is None else f"{value:,.0f}".replace(",", " ")
 
 
+def transfer_line(row):
+    note = row.get("cost_note", row.get("transfer", "?"))
+    total = row.get("total_tc")
+    return f"{note} · razem **{tc(total)} TC**" if total is not None else note
+
+
 def embed(event):
     r = event["row"]
     title, color = STYLE[event["type"]]
@@ -192,7 +198,7 @@ def embed(event):
     lines = [
         f"{r['level']} level, sword {r['sword']}, {r['world']}", price, worth,
         f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])}",
-        f"Transfer: {r['transfer']} · {r.get('cost_note', '')}",
+        transfer_line(r),
         f"Koniec <t:{end}:R> (<t:{end}:f>)",
     ]
     return {"title": f"{title}: {r['name']}"[:256], "url": AUCTION_URL.format(r["id"]),
@@ -296,7 +302,7 @@ def heartbeat(discord, state, settings, rows, now):
     for r in ranked[:3]:
         kind = "bid" if r["bid_type"] == "Current Bid" else "minimum"
         lines.append(f"**{r['name']}** · {r['level']} lvl · sword {r['sword']} · "
-                     f"CP {tc(r['charm'])} · BP {tc(r['boss'])} · {kind} {tc(r['bid'])} TC")
+                     f"CP {tc(r['charm'])} · BP {tc(r['boss'])} · {kind} {tc(r['bid'])} TC\n{transfer_line(r)}")
     if ranked:
         lines.append("Ranking według punktów. Przed zakupem sprawdź transfer i aktualny bid.")
     url = os.environ.get("DASHBOARD_URL", "").strip()

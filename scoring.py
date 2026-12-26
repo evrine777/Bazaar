@@ -4,6 +4,8 @@ import json
 import math
 import os
 
+from transfer import quote
+
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights.json")
 
 
@@ -16,17 +18,9 @@ def clip(value):
     return min(max(value, 0.0), 1.0)
 
 
-def transfer_cost(world, target, transfer_text, costs):
-    """(koszt w TC albo None, opis)."""
-    if world == target:
-        return 0, "bez transferu"
-    if transfer_text is None:
-        return costs["transfer"], f"transfer {costs['transfer']} TC (termin nieznany)"
-    if "immediately" in transfer_text.lower():
-        return costs["transfer"], f"transfer {costs['transfer']} TC"
-    return costs["express_transfer"], (
-        f"express {costs['express_transfer']} TC albo czekanie i {costs['transfer']} TC "
-        f"({transfer_text})")
+def transfer_cost(world, target, transfer_text, costs, *, end=None, now=None):
+    info = quote(world, target, transfer_text, costs, end=end, now=now)
+    return info["extra_cost"], info["cost_note"]
 
 
 def key_quests(quest_lines, hidden, wanted):
@@ -49,13 +43,13 @@ def money(valuation, bid, extra, can_transfer, w):
     if valuation["value"] is None:
         return out
     costs = w["costs"]
-    if bid is not None:
+    if bid is not None and extra is not None and can_transfer is not False:
         total = bid + extra
         out["gap_tc"] = round(valuation["value"] - total)
         out["gap_pct"] = round(100 * (valuation["value"] - total) / total, 1)
     out["resale_breakeven"] = math.floor(
         valuation["value"] * (1 - costs["resale_commission"]) - costs["resale_fee"])
-    if can_transfer is not False:
+    if can_transfer is True and extra is not None:
         margin = w["safety_margin"][valuation["confidence"]]
         out["max_bid"] = max(0, math.floor(valuation["low"] * (1 - margin) - extra))
     return out

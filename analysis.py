@@ -1,6 +1,6 @@
 """Czy postać można przenieść na docelowy świat."""
 
-import config
+from transfer import parse_window
 
 
 def transfer_check(source, target, worlds, transfer_text=None):
@@ -36,8 +36,6 @@ def transfer_check(source, target, worlds, transfer_text=None):
     reason = "reguły światów pozwalają"
     if "Hardcore" in s:
         reason += " (sprawdź wyjątek Calvera)"
-    if transfer_text is None:
-        return None, reason + ", brak informacji o transferze postaci"
-    if "immediately" not in transfer_text.lower():
-        reason += f"; uwaga, transfer: {transfer_text}"
+    if parse_window(transfer_text)[0] == "unknown":
+        return None, reason + ", brak terminu zwykłego transferu"
     return True, reason

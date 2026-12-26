@@ -36,7 +36,12 @@ def auction(store, row):
                magic=x["magic"], shielding=x["shielding"], gems=x["gems"],
                proficiencies=x["proficiencies"], animus=x["animus"], mounts=x["mounts"],
                outfits=x["outfits"], achievements=x["achievements"],
-               gem_names=[g["gem"] for g in d.get("gems") or []][:12],
+               wiki_at=d.get("wiki_at"), charm_free=d.get("charm_available"),
+               charm_spent=d.get("charm_spent"), charm_list=d.get("charms"),
+               charm_expansion=d.get("charm_expansion"), prey_slots=d.get("prey_slots"),
+               prey_wildcards=d.get("prey_wildcards"), promotion=d.get("bonus_promotion_points"),
+               quest_lines=d.get("quest_lines"), weapon_list=d.get("proficiencies"),
+               gem_list=d.get("gems"),
                comps=[trim(s) for s in row["comps"]],
                previous_sales=[trim(s) for s in row["history"]],
                exiva=row["exiva"], bid_history=bid_history(store, row["id"]))
