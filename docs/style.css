@@ -457,3 +457,15 @@ time{font-weight:600;color:var(--text)}
 .epSetup>button{margin-top:10px;min-height:44px;width:100%;font-size:14px}
 .epSetup textarea{margin-top:5px;width:100%;font:13px monospace;word-break:break-all;resize:vertical}
 .epSetup details>summary{font-size:13px;color:var(--dim);cursor:pointer;margin-top:8px}
+
+/* Telefon: pierwsza aukcja bliżej góry ekranu */
+.nobids{font-style:normal;color:var(--warn);white-space:nowrap}
+@media(max-width:759px){
+  main{padding-top:8px}
+  .modeBox{padding:7px 8px;gap:5px;margin-bottom:8px}.modeBox strong{font-size:13px}
+  .modeBox .seg button{min-height:34px}
+  #filters{margin-bottom:0;padding-block:5px}
+  .quick,.filterNote{margin:7px 0}.quick button{min-height:34px;padding-block:3px}
+  .metric{min-height:48px;padding:4px 2px;gap:0}.metric b{font-size:18px}
+  .sortbar{margin:9px 0 8px}
+}

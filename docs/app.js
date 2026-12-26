@@ -70,15 +70,18 @@ async function readData(url) {
   } finally { clearTimeout(timer); }
 }
 
-async function loadData() {
+async function loadData(fresh = false) {
   const repo = repository();
   const url = repo ? `https://raw.githubusercontent.com/${repo}/bazaar-data/data.json` : "data.json";
   try {
     try {
-      await readData(`${url}?v=${Math.floor(Date.now()/300000)}`);
+      // Ręczne odświeżenie pyta najpierw API GitHuba, bo plik raw bywa opóźniony o kilka minut.
+      await readData(fresh && repo ? `https://api.github.com/repos/${repo}/contents/data.json?ref=bazaar-data`
+        : `${url}?v=${Math.floor(Date.now()/300000)}`);
     } catch (error) {
       if (!repo) throw error;
-      await readData(`https://api.github.com/repos/${repo}/contents/data.json?ref=bazaar-data`);
+      await readData(fresh ? `${url}?v=${Date.now()}`
+        : `https://api.github.com/repos/${repo}/contents/data.json?ref=bazaar-data`);
     }
     loadError = "";
     save_("lastScan", DATA);
@@ -273,6 +276,7 @@ const cheaper = a => offerCap(a) != null && a.max_bid != null && offerCap(a) < a
 const stat = (title, value) => `<span>${title} <b>${value == null ? "–" : tc(value)}</b></span>`;
 const mainStats = a => `<div class="stats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
 const priceType = a => a.bid_type === "Current Bid" ? "Bid" : "Minimum";
+const noBids = a => a.bid_type === "Minimum Bid" ? "bez ofert" : "";
 function verdict(a) {
   if (a.transfer === "NIE") return ["no", "Transfer niedostępny"];
   if (a.transfer_kind === "unknown") return ["check", "Brak terminu transferu"];
@@ -302,7 +306,7 @@ function priceInfo(a) {
     : (a.transfer !== "TAK" || (a.regular_at && Date.parse(a.regular_at)>Date.now())) ? `<p class="hint">${routeHint(a)}</p>` : "";
   return `<div class="billBox">
     <div class="sumLine"><span>Łącznie z transferem</span><strong>${overall(a)}</strong></div>
-    <div class="feeLine"><span>${priceType(a)} ${coins(a.bid)}</span><span class="${canWait(a)&&!a.deferred || a.transfer!=="TAK"?"warn":""}">${routeText(a)}</span></div>
+    <div class="feeLine"><span>${priceType(a)} ${coins(a.bid)}${noBids(a) ? ` · <em class="nobids">${noBids(a)}</em>` : ""}</span><span class="${canWait(a)&&!a.deferred || a.transfer!=="TAK"?"warn":""}">${routeText(a)}</span></div>
     ${altText}</div>
     <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>`;
 }
@@ -764,7 +768,7 @@ function compact(a) {
     <a class="shortRow" href="#a/${Number(a.id)}">
       <span class="person"><strong>${esc(a.name)}</strong><small>${a.level} lvl · ${esc(a.world)}</small></span>
       <span class="shortStats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}</span>
-      <span class="shortCost"><strong>${overall(a)}</strong><small>${routeText(a)}</small></span>
+      <span class="shortCost"><strong>${overall(a)}</strong><small>${routeText(a)}${noBids(a) ? ` · <em class="nobids">${noBids(a)}</em>` : ""}</small></span>
       <span class="shortVerdict">${statusLine(a)}<small>Limit bidu ${coins(bidLimit(a))}</small></span>
       <span class="shortTime">${endsIn(a)}<small>${when(a.end_utc)}</small></span>
     </a>${starButton(a.id)}</article>`;
@@ -1140,9 +1144,9 @@ function header() {
   if (!DATA) { $("#freshness").textContent = "Brak danych"; $("#banner").innerHTML = ""; return; }
   const last = DATA.status.last_ok;
   const age = last ? Math.round((Date.now() - new Date(last)) / 60000) : null;
-  $("#freshness").textContent = last ? `Skan ${when(last)} · co 3 h` : "Skaner nie wykonał jeszcze udanego skanu";
+  $("#freshness").textContent = last ? `Skan ${when(last)} · co ok. godzinę` : "Skaner nie wykonał jeszcze udanego skanu";
   if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
-  else if (age > 240) banner.push("Dane mają ponad 4 godziny. Sprawdź zakładkę Actions na GitHubie.");
+  else if (age > 180) banner.push("Dane mają ponad 3 godziny. Sprawdź zakładkę Actions na GitHubie.");
   if (!DATA.status.valuation) banner.push("Brak naszej wyceny w ostatnim skanie. Wyceny portali są niezależne.");
   if (loadError) banner.push("Brak nowego odczytu z GitHuba. Wyświetlam ostatni zapisany skan.");
   $("#banner").innerHTML = banner.map(t => `<div class="note">${esc(t)}</div>`).join("");
@@ -1300,8 +1304,9 @@ function timingKey() {
 }
 
 let running=null;
-async function refresh() {
-  if (!running) running=loadData().finally(()=>{running=null});
+async function refresh(fresh = false) {
+  if (running && fresh) await running;
+  if (!running) running=loadData(fresh).finally(()=>{running=null});
   await running;
   if (finishExevo() || !DATA || !view.dataset.scan) render();
   else updateClocks();
@@ -1313,8 +1318,18 @@ $("#reload").addEventListener("click", async e => {
   const b = e.currentTarget;
   b.disabled = true;
   b.textContent = "Wczytuję…";
-  try { await refresh(); } finally { b.disabled = false; b.textContent = "Odśwież"; }
+  const before = DATA?.generated_at;
+  try { await refresh(true); } finally { b.disabled = false; b.textContent = "Odśwież"; }
+  refreshNote(before);
 });
+function refreshNote(before) {
+  if (loadError || !DATA) return; // nagłówek pokazuje już błąd
+  const repo = repository(), at = when(DATA.status.last_ok);
+  const run = repo && /^[\w.-]+\/[\w.-]+$/.test(repo)
+    ? ` Nie chcesz czekać? <a href="https://github.com/${esc(repo)}/actions/workflows/hunter-live.yml" target="_blank" rel="noopener">Uruchom skan na GitHubie</a> (Run workflow), po ok. 3–5 minutach stuknij Odśwież.` : "";
+  $("#banner").insertAdjacentHTML("beforeend", `<div class="note" role="status">${DATA.generated_at !== before
+    ? `Wczytano nowszy skan z ${at}.` : `To najnowszy skan: ${at}.${run}`}</div>`);
+}
 async function boot() {
   takeExevoFragment();
   const saved = load_("lastScan", null);

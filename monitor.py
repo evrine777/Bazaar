@@ -93,6 +93,14 @@ class Discord:
         return False
 
 
+class Muted(Discord):
+    """Alerty wyłączone w alerts.json: nic nie wychodzi, a zdarzenia liczą się jako obsłużone,
+    więc po ponownym włączeniu nie przyjdzie zaległa paczka."""
+
+    def send(self, content=None, embeds=None):
+        return True
+
+
 class State:
     """Co już wysłano i stan ostatnich przebiegów (w tej samej bazie co historia)."""
 
@@ -376,6 +384,8 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "run"
     if mode not in ("run", "test"):
         sys.exit("Użycie: python monitor.py run|test")
+    settings = load_settings()
+    enabled = settings.get("enabled", True)
     url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
     if not url.startswith("https://"):
         print("::warning::Brak DISCORD_WEBHOOK_URL. Panel zaktualizuje się niezależnie.")
@@ -383,8 +393,11 @@ def main():
     discord = Discord(url)
     if mode == "test":
         sys.exit(0 if check(discord) else 1)
-    ok = run(Store(config.DB_PATH), discord, load_settings())
-    sys.exit(0 if ok and url else 1)
+    if not enabled:
+        print("Alerty na Discordzie są wyłączone w alerts.json")
+        discord = Muted("")
+    ok = run(Store(config.DB_PATH), discord, settings)
+    sys.exit(0 if ok and (url or not enabled) else 1)
 
 
 if __name__ == "__main__":

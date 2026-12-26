@@ -4,7 +4,7 @@ Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na 
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) pobiera aktualne aukcje z publicznego API Exiva Trade co 3 godziny i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Automat wysyła dzienne podsumowanie i alerty o kwalifikujących się okazjach, zmianach bidów oraz zbliżającym się końcu zgłoszonych aukcji. Poprzedni workflow Bazaar Hunter jest wyłączony.
+Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) pobiera aktualne aukcje z publicznego API Exiva Trade co godzinę i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie na Discordzie są wyłączone (`"enabled": false` w `alerts.json`); zmiana na `true` włącza je ponownie. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|

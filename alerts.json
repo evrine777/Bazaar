@@ -1,5 +1,6 @@
 {
   "_opis": "Ustawienia alertów na Discordzie. Możesz je zmieniać w przeglądarce na GitHubie.",
+  "enabled": false,
   "min_score": 45,
   "include_unvalued": true,
   "unvalued_min_score": 45,
