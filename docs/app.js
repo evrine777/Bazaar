@@ -319,6 +319,7 @@ function flags(a) {
   if (a.value == null && a.reason) out.push(esc(a.reason));
   if (a.value != null && a.confidence === "słaba") out.push("Niska pewność wyceny");
   if (!a.wiki_at) out.push("Niepełny opis postaci");
+  if (a.store_items >= 50) out.push("Bardzo dużo rzeczy ze store: tu wycena myli się bardziej, często w dół");
   if (sourceOld(a)) out.push(a.source_at ? "Cena z "+when(a.source_at) : "Brak daty odczytu ceny");
   return out.length ? `<p class="flags">${out.join(" · ")}</p>` : "";
 }

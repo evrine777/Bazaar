@@ -194,6 +194,14 @@ class CriteriaTests(unittest.TestCase):
         self.assertGreater(home, away)
 
 
+class StoreTests(unittest.TestCase):
+    def test_store_counts_come_from_the_auction_page(self):
+        import features
+        scan = features.from_scan(800, "A", {"sections": {"Store items": 12, "Store mounts": 2}})
+        self.assertEqual([scan[k] for k in features.STORE], [12, 0, 2])
+        self.assertEqual([features.from_scan(800, "A", {})[k] for k in features.STORE], [None] * 3)
+
+
 class ModelDateTests(unittest.TestCase):
     def test_estimates_use_the_newest_price_level(self):
         import datetime as dt

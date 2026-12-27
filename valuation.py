@@ -2,10 +2,13 @@
 
 Model: gradient boosting na log(cena) + korekta na bieżący rynek (ostatnie 30 dni).
 Liczą się dwa modele i ich średnia geometryczna: pierwszy zna tylko cechy postaci,
-drugi także dzień sprzedaży i wycenia na najnowszy dzień archiwum. W teście
-27.12.2026 (4 miesiące, n=698, lvl 700+ i sword 120+) typowy błąd: pierwszy 12,1%,
-drugi 11,9%, średnia 11,6%. Questy, store, gemy po modach i broń nie poprawiały
-trafności, więc ich w cenie nie ma.
+drugi także dzień sprzedaży i wycenia na najnowszy dzień archiwum. Do cech weszły
+liczby rzeczy ze store (rodzaje przedmiotów, outfity, mounty).
+
+Porównanie z poprzednią wersją (27.12.2026, korekty tylko z przeszłości, jak na żywo):
+lvl 700+ i sword 120+, n=903: typowy błąd 12,3% -> 11,8%; wszyscy 700+, n=2797:
+13,2% -> 12,7%. Poprawa mała, w dwóch ostatnich miesiącach w segmencie nieodróżnialna
+od szumu. Questy, gemy po modach i broń nie pomagały, więc ich w cenie nie ma.
 Widełki i wiarygodność pochodzą z testu wstecznego: model uczony tylko na starszych
 sprzedażach zgaduje nowsze, a rozrzut jego pomyłek daje widełki.
 Gdy brakuje danych lub porównań, wyceny nie ma.
@@ -39,6 +42,7 @@ GROUPS = [("Level", ["level"]), ("Sword", ["sword"]),
           ("Skille", ["magic", "shielding"]),
           ("Kolekcje i dodatki", ["animus", "mounts", "outfits", "achievements",
                                   "prey_slots", "weekly_expansion", "tier_sum"]),
+          ("Rzeczy ze store", ["store_items", "store_outfits", "store_mounts"]),
           ("Świat", ["world"])]
 
 

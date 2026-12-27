@@ -86,9 +86,10 @@ i postacie, które już są na Celeście. Progi i wagi są w `weights.json`.
 
 ## Jak powstaje wycena
 Gradient boosting na sprzedanych Knightach od level 300, z korektą na ceny z ostatnich 30 dni.
-Wynik to średnia dwóch modeli: jeden zna tylko cechy postaci, drugi także dzień sprzedaży
-(test z 27.12.2026, lvl 700+ i sword 120+, n=698: typowy błąd 12,1% i 11,9% osobno, 11,6% razem).
-Questy, store, gemy po modach i broń nie zmniejszały błędu, więc w cenie ich nie ma.
+Wynik to średnia dwóch modeli: jeden zna tylko cechy postaci, drugi także dzień sprzedaży.
+W cenie są też liczby rzeczy ze store. Porównanie z poprzednią wersją (27.12.2026): dla lvl 700+
+i sword 120+ typowy błąd 12,3% → 11,8% (n=903), czyli poprawa mała. Przy bardzo bogatym store
+model myli się bardziej. Questy, gemy po modach i broń nie zmniejszały błędu, więc ich w cenie nie ma.
 Dla levelu 700-1100 i sword 115+ dochodzi druga korekta z dwóch ostatnich testów wstecznych
 (sprawdzenie 26.12.2026, n=579: typowy błąd 13,5% → 12,0%, zawyżenia o ponad 20% z 26% do 18%).
 
@@ -97,7 +98,7 @@ zestawia ją z ceną sprzedaży (zakładka Rynek). Karta aukcji pokazuje też me
 postaci. Gdy nasza kwota jest ponad 15% wyższa od sprzedanych, zapas jest oznaczony jako niepewny.
 Cechy: level, sword, magic, shielding, charm, boss, promotion points, animus, mounty, outfity,
 achievement points, charm expansion, prey slot, weekly expansion, gemy (w tym greater), fragmenty,
-proficiencies, mastery, tiery przedmiotów, świat.
+proficiencies, mastery, tiery przedmiotów, rzeczy ze store, świat.
 
 Wyceny **nie ma**, gdy: brakuje level, sword, charm lub boss; level jest poza 400-1500; jest mniej niż
 3 porównywalne sprzedaże z 180 dni (level ±40, sword ±2, charm ±2500); model różni się od ich

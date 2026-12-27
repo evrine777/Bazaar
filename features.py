@@ -12,7 +12,8 @@ GEM_CAP = 40
 FEATURES = ["level", "sword", "magic", "shielding", "charm", "boss", "promotion", "animus",
             "mounts", "outfits", "achievements", "charm_expansion", "prey_slots",
             "weekly_expansion", "gems", "greater_gems", "fragments",
-            "proficiencies", "mastery", "tier_sum"]
+            "proficiencies", "mastery", "tier_sum", "store_items", "store_outfits", "store_mounts"]
+STORE = {"store_items": "Store items", "store_outfits": "Store outfits", "store_mounts": "Store mounts"}
 
 FRAGMENT_POINTS = {"I": 0, "II": 1, "III": 2, "IV": 3}
 
@@ -55,6 +56,9 @@ def from_archive(row, d):
         "proficiencies": len(profs),
         "mastery": sum(bool(v[3]) for v in profs[:PROF_PAGE]),
         "tier_sum": sum(int(x.split(":t")[1]) for x in featured if ":t" in x),
+        "store_items": len(d.get("store_items") or {}),
+        "store_outfits": len(d.get("store_outfit_slugs") or []),
+        "store_mounts": len(d.get("store_mount_ids") or []),
         "world": row["world"],
     }
 
@@ -67,7 +71,11 @@ def from_scan(level, world, d):
         return None if d.get(key) is None else len(d[key]) + hidden.get(key, 0)
 
     gems, profs, fragments = d.get("gems"), d.get("proficiencies"), d.get("fragments")
+    # Liczby z nagłówków sekcji opisu aukcji. Bez opisu nie wiadomo, a nie "zero".
+    sections = d.get("sections")
+    store = {key: None if not sections else sections.get(title, 0) for key, title in STORE.items()}
     return {
+        **store,
         "level": level, "sword": d.get("sword"), "magic": d.get("magic"),
         "shielding": d.get("shielding"), "charm": d.get("charm_total"),
         "boss": d.get("boss_points"), "promotion": d.get("bonus_promotion_points"),

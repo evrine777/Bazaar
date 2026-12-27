@@ -150,9 +150,8 @@ def evaluate(row, worlds, valuator, weights, online=True):
         d.get("quest_lines"), (d.get("hidden") or {}).get("quest_lines"), weights["key_quests"])
     big = ("Soul War", "Primal Ordeal")
     ranked["free_quests"] = None if set(big) & set(unknown) else len(set(big) & set(missing))
-    # Sekcje sklepu z opisu aukcji; bez nich nie wiadomo, a nie "zero".
-    shop = [n for name, n in (d.get("sections") or {}).items() if "store" in name.lower()]
-    ranked["store"] = sum(shop) if shop else None
+    shop = [x[k] for k in features.STORE]
+    ranked["store"] = None if None in shop else sum(shop)
 
     def scenario(cost):
         money = scoring.money(safe, row["bid"], cost, ok, weights)
@@ -179,7 +178,7 @@ def evaluate(row, worlds, valuator, weights, online=True):
         **route, **immediate, "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
-        "quests": x["quests"], "free_quests": ranked["free_quests"], "store": ranked["store"], "bid_type": row["bid_type"], "bid": row["bid"],
+        "quests": x["quests"], "free_quests": ranked["free_quests"], "store": ranked["store"], "store_items": x["store_items"], "bid_type": row["bid_type"], "bid": row["bid"],
         "value": v["value"], "value_low": v["low"], "value_high": v["high"],
         "value_target": moved["value"] if moved else None,
         "confidence": v["confidence"] or "brak wyceny", "reason": v["reason"],
