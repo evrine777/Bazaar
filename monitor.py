@@ -324,16 +324,28 @@ def heartbeat(discord, state, settings, rows, now):
         state.set("daily_summary", today)
 
 
+def update_flips(store, state, settings):
+    try:
+        import flips
+        flips.publish(store, state, settings["blocked_pause_hours"])
+    except Exception as exc:
+        print(f"::warning::Flipy bez aktualizacji ({type(exc).__name__}). Zachowuję poprzedni skan.")
+
+
 def run(store, discord, settings, now=None, online=True):
     now = now or utcnow()
     state = State(store)
     if not scan_safely(store, state, discord, settings, now):
         print("Brak nowego skanu. Zachowuję ostatnie poprawne dane.")
+        until = state.get("blocked_until")
+        if online and (not until or now >= datetime.fromisoformat(until)):
+            update_flips(store, state, settings)
         return False
     seen = set(state.get("seen_ids") or [])
     valuator = get_valuator(now.date().isoformat()) if online else None
     rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
     dashboard = export.build(store, state, rows, valuator, True, now)
+    dashboard["status"]["skipped_stale"] = getattr(store, "skipped_stale", 0)
     if online:
         portal_quotes.add_exevo(dashboard)
     export.write(dashboard)
@@ -346,11 +358,7 @@ def run(store, discord, settings, now=None, online=True):
     done = deliver(discord, state, events, now)
     print(f"Wysłane: {done}")
     if online:
-        try:
-            import flips
-            flips.publish(store, state, settings["blocked_pause_hours"])
-        except Exception as exc:
-            print(f"::warning::Flipy bez aktualizacji ({type(exc).__name__}). Zachowuję poprzedni skan.")
+        update_flips(store, state, settings)
     return done == len(events) and not getattr(discord, "failed", False)
 
 

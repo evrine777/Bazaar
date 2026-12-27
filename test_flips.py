@@ -66,3 +66,21 @@ class FlipsTest(unittest.TestCase):
                 flips.publish(client, state, 12)
         self.assertEqual(state.set.call_args.args[0], "flip_pause")
         client.worlds.assert_not_called()
+
+    def test_one_old_ek_does_not_stop_fresh_offers(self):
+        import live_feed
+        from unittest.mock import patch
+        item = dict(self.it, vocation="Knight", level=810, primary_skill="sword_fighting",
+                    primary_skill_level=127, boss_points=0, charm_points=0)
+        old = dict(item, auction_id=42, last_scraped_at="2026-12-26T14:00:00Z")
+        c = Mock()
+        db = Mock()
+        db.rows.return_value = []
+        c.listings.return_value = [item, old]
+        c.get.return_value = {}
+        with patch("live_feed.Client.worlds", return_value={}), patch("live_feed.auction_details.enrich"):
+            self.assertEqual(live_feed.scan(db, c, self.now), [7])
+            self.assertEqual(db.skipped_stale, 1)
+            c.listings.return_value = [old]
+            with self.assertRaises(flips.ParseError):
+                live_feed.scan(db, c, self.now)

@@ -140,13 +140,20 @@ def scan(store, client=None, now=None):
         items = client.listings()
         now = now or datetime.now(timezone.utc)
         valid = []
+        store.skipped_stale = 0
         for it in items:
             if it["status"] != "active" or stamp(it["ends_at"]) <= now:
                 continue
+            if it["vocation"] not in ("Elite Knight", "Knight") or not config.LEVEL_FROM <= int(it["level"]) <= config.LEVEL_TO:
+                continue
             if not -timedelta(minutes=10) <= now - stamp(it["last_scraped_at"]) <= MAX_AGE:
-                raise ParseError("Nieaktualne dane źródłowe. Wstrzymuję alerty")
-            if it["vocation"] in ("Elite Knight", "Knight") and config.LEVEL_FROM <= int(it["level"]) <= config.LEVEL_TO:
-                valid.append((header(it), it))
+                store.skipped_stale += 1
+                continue
+            valid.append((header(it), it))
+        if store.skipped_stale:
+            print(f"::warning::Pomijam {store.skipped_stale} EK z nieaktualną ceną")
+            if not valid:
+                raise ParseError("Brak aktualnych cen EK. Wstrzymuję alerty")
         if items and not valid and not any(stamp(it["ends_at"]) > now for it in items):
             raise ParseError("Źródło zwróciło wyłącznie zakończone aukcje")
         cached = {r["auction_id"]: json.loads(r["details"]) for r in
