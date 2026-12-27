@@ -345,6 +345,12 @@ def run(store, discord, settings, now=None, online=True):
     print(f"Alerty do wysłania: {len(events)}")
     done = deliver(discord, state, events, now)
     print(f"Wysłane: {done}")
+    if online:
+        try:
+            import flips
+            flips.publish(store, state, settings["blocked_pause_hours"])
+        except Exception as exc:
+            print(f"::warning::Flipy bez aktualizacji ({type(exc).__name__}). Zachowuję poprzedni skan.")
     return done == len(events) and not getattr(discord, "failed", False)
 
 
