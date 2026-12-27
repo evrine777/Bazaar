@@ -210,6 +210,13 @@ class Valuator:
                    structure=self.structure(x, comps))
         return out
 
+    def on_world(self, x, world, v):
+        """Ta sama postać na innym świecie: wynik przeskalowany proporcją z modelu."""
+        if v["value"] is None or world not in self.model.worlds:
+            return None
+        here, there = self.model.predict([x, dict(x, world=world)])
+        return {k: int(round(v[k] * float(there / here), -1)) for k in ("value", "low", "high")}
+
     def effects(self, x, comps, estimate):
         """Ile zmienia się wycena modelu, gdy cechę zastąpić typową dla podobnych postaci."""
         labels = {"sword": "sword", "charm": "charm", "boss": "boss points",

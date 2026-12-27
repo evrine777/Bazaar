@@ -30,6 +30,8 @@ Przy cenach widocznych po zalogowaniu możesz wkleić kwotę w szczegółach pos
 
 ## Jak czytać ranking
 
+- Ranking w domyślnej kolejności dzieli aukcje na **Warto licytować**, **Do sprawdzenia** i **Za drogie**. Filtry i sortowanie są w rozwijanej sekcji nad listą.
+- Panel pokazuje wartość na świecie postaci i szacowaną wartość na Celeście. Limit bidu i różnica do wyceny liczą się od niższej z nich. Wartość po przeniesieniu to szacunek modelu, nie cena transakcji.
 - **Limit bidu** uwzględnia wycenę, margines bezpieczeństwa i wybrany transfer. Gdy budżet po odjęciu transferu jest niższy, to on wyznacza limit. **Zapas** to limit pomniejszony o ostatni bid lub minimum.
 - **W limicie** pokazuje, które oferty z ostatniego skanu mieszczą się w limicie bidu. **Do 24 h** filtruje po końcu aukcji. **Express** pokazuje postacie, które po zakupie wymagają droższego transferu. W trybie oczekiwania ta sama grupa ma nazwę **Czekanie**.
 - Widok listy i kart, filtry, obserwowane i budżet są zapisywane lokalnie. Odświeżenie strony pobiera ostatni zapisany skan. Nie wywołuje nowego przebiegu na GitHubie.

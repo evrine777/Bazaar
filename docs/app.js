@@ -298,9 +298,10 @@ function verdict(a) {
   const cap=offerCap(a);
   if (cap != null && a.bid>cap) return ["no", `${coins(a.bid-cap)} ponad budżet`];
   if (room(a) === null) return ["check","Brak wiarygodnej wyceny"];
+  // Bid może tylko rosnąć, więc stary odczyt powyżej limitu nadal jest powyżej limitu.
+  if (room(a) < 0) return ["no",`${coins(-room(a))} ponad limit`];
   if (sourceOld(a)) return ["check","Sprawdź aktualną cenę"];
   if (room(a) === 0) return ["check","Na granicy limitu"];
-  if (room(a) < 0) return ["no",`${coins(-room(a))} ponad limit`];
   return uncertain(a) ? ["check",`Zapas ${coins(room(a))} · niepewny`] : ["yes",`Zapas ${coins(room(a))}`];
 }
 const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
@@ -313,17 +314,47 @@ function flags(a) {
   return out.length ? `<p class="flags">${out.join(" · ")}</p>` : "";
 }
 
-function priceInfo(a) {
+/* Miarka ceny: zielone pole to ceny do limitu, kropka to cena teraz. */
+function rail(a) {
+  const limit = bidLimit(a), price = a.bid;
+  if (limit == null || price == null) return "";
+  const max = Math.max(price, limit, a.value || 0, a.value_target || 0) * 1.06 || 1;
+  const at = v => (100 * v / max).toFixed(1) + "%";
+  return `<div class="rail ${price <= limit ? "ok" : "over"}" role="img" aria-label="Cena ${tc(price)} TC, limit ${tc(limit)} TC">
+    <i class="safe" style="width:${at(limit)}"></i><i class="edge" style="left:${at(limit)}"></i><i class="dot" style="left:${at(price)}"></i></div>`;
+}
+const coinsBig = v => num(v) === null ? "–" : `${tc(v)}<i> TC</i>`;
+function decision(a) {
+  return `<div class="decide">
+    <div class="limitBox"><small>Licytuj najwyżej</small><b>${coinsBig(bidLimit(a))}</b>${cheaper(a) ? "<em>z Twojego budżetu</em>" : ""}</div>
+    <div class="nowBox"><small>${a.bid_type === "Current Bid" ? "Teraz" : "Minimum"}</small><b>${coinsBig(a.bid)}</b>${noBids(a) ? `<em class="nobids">${noBids(a)}</em>` : ""}</div></div>
+    ${rail(a)}
+    <div class="verdictRow">${statusLine(a)}</div>`;
+}
+// Wartość po przeniesieniu i na obecnym świecie postaci.
+function worth(a) {
+  if (a.value == null) return "";
+  const target = DATA.criteria?.target_world || "Celesta";
+  const there = target === "Celesta" ? "na Celeście" : "na " + esc(target);
+  const item = (label, value) => `<div><dt>${label}</dt><dd>${coins(value)}</dd></div>`;
+  const rows = a.world === target ? item("Wartość " + there, a.value)
+    : (a.value_target == null ? "" : item("Wartość " + there, a.value_target))
+      + item(`Wartość na ${esc(a.world)} (dziś)`, a.value);
+  return `<dl class="worth">${rows}</dl>`;
+}
+function costLine(a) {
   const alt = a.original || a;
   const altText = canWait(a)
     ? `<p class="hint">${routeHint(a)}<br>${a.deferred ? "Po zakupie z Expressem " + coins(alt.total_tc) : "Po odczekaniu " + coins(a.waiting.total_tc)}</p>`
-    : (a.transfer !== "TAK" || (a.regular_at && Date.parse(a.regular_at)>Date.now())) ? `<p class="hint">${routeHint(a)}</p>` : "";
-  return `<div class="billBox">
-    <div class="sumLine"><span>Łącznie z transferem</span><strong>${overall(a)}</strong></div>
-    <div class="feeLine"><span>${priceType(a)} ${coins(a.bid)}${noBids(a) ? ` · <em class="nobids">${noBids(a)}</em>` : ""}</span><span class="${canWait(a)&&!a.deferred || a.transfer!=="TAK"?"warn":""}">${routeText(a)}</span></div>
-    ${altText}</div>
-    <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>
-    ${similarInfo(a)}`;
+    : (a.transfer !== "TAK" || (a.regular_at && Date.parse(a.regular_at) > Date.now())) ? `<p class="hint">${routeHint(a)}</p>` : "";
+  return `<p class="cost"><span>Z transferem <b>${overall(a)}</b></span><span class="${canWait(a) && !a.deferred || a.transfer !== "TAK" ? "warn" : ""}">${routeText(a)}</span></p>${altText}`;
+}
+// Na karcie tylko portale, które dały kwotę. Reszta jest w szczegółach i w Wycenach.
+function portals(a) {
+  const found = ["exiva", "exevo"].map(key => [key, quote(a, key)]).filter(([, q]) => q.tc || q.low);
+  if (!found.length) return "";
+  return `<p class="portals">${found.map(([key, q]) =>
+    `<a href="${quoteLink(a, key)}" ${outside}><span class="${key}">${QUOTES[key]}</span> ${quoteText(q, true)} ↗</a>`).join("")}</p>`;
 }
 
 /* Independent prices for a single listing. No budget or scoring inputs here. */
@@ -762,30 +793,32 @@ save_("portalPrices",imported);
 
 
 function card(a) {
-  const tone=verdict(a)[0];
-  return `<article class="card listing ${tone==="yes"?"deal":""}" data-aid="${Number(a.id)}">
-    <div class="head">${ring(a.score)}<div class="who">
+  const tone = verdict(a)[0];
+  return `<article class="card listing tone-${tone}" data-aid="${Number(a.id)}">
+    <div class="head"><div class="who">
       <a class="name" href="#a/${Number(a.id)}">${esc(a.name)}</a>
-      <div class="sub">${Number(a.level)} lvl · ${esc(a.world)}</div></div>
+      <div class="sub">${Number(a.level)} lvl · ${esc(a.world)} · ocena ${Math.round(a.score)}/100</div></div>
       ${starButton(a.id)}</div>
     <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
+    ${decision(a)}
+    ${uncertain(a) ? `<p class="doubtLine">Podobne postacie sprzedawały się typowo za ${coins(a.similar.median)}. Nasza wycena może być zawyżona.</p>` : ""}
+    ${worth(a)}
     ${mainStats(a)}
-    ${priceInfo(a)}
-    <div class="estimate"><a href="#wyceny">Wyceny · TC</a><span>${a.gap_tc==null?"":"Różnica po transferze "+signed(a.gap_tc)+" TC"}</span></div>
-    ${miniQuotes(a)}
+    ${costLine(a)}
+    ${portals(a)}
     ${flags(a)}
-    <div class="actions">${compareButton(a.id)}<a class="btn" href="#a/${Number(a.id)}">Szczegóły</a></div>
+    <div class="actions">${compareButton(a.id)}<a class="btn details" href="#a/${Number(a.id)}">Szczegóły</a></div>
   </article>`;
 }
 
 function compact(a) {
-  return `<article class="compact" data-aid="${Number(a.id)}">
+  return `<article class="compact tone-${verdict(a)[0]}" data-aid="${Number(a.id)}">
     <a class="shortRow" href="#a/${Number(a.id)}">
-      <span class="person"><strong>${esc(a.name)}</strong><small>${a.level} lvl · ${esc(a.world)}</small></span>
-      <span class="shortStats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}</span>
-      <span class="shortCost"><strong>${overall(a)}</strong><small>${routeText(a)}${noBids(a) ? ` · <em class="nobids">${noBids(a)}</em>` : ""}</small></span>
-      <span class="shortVerdict">${statusLine(a)}<small>Limit bidu ${coins(bidLimit(a))}</small></span>
-      <span class="shortTime">${endsIn(a)}<small>${when(a.end_utc)}</small></span>
+      <span class="person"><strong>${esc(a.name)}</strong><small>${a.level} lvl · sword ${esc(a.sword ?? "?")} · ${esc(a.world)}</small></span>
+      <span class="shortCost"><small>${a.bid_type === "Current Bid" ? "Teraz" : "Minimum"}</small><strong>${coins(a.bid)}</strong></span>
+      <span class="shortLimit"><small>Limit</small><strong>${coins(bidLimit(a))}</strong></span>
+      <span class="shortTime"><small>Koniec za</small>${endsIn(a)}</span>
+      <span class="shortVerdict">${statusLine(a)}<small>z transferem ${overall(a)}</small></span>
     </a>${starButton(a.id)}</article>`;
 }
 
@@ -803,6 +836,15 @@ function filterForm() {
     <div class="row wrap"><button data-reset>Usuń filtry i budżet</button><button data-apply class="primary">Pokaż wyniki</button></div>`;
 }
 
+// Trzy grupy w domyślnym widoku: najpierw to, na co warto patrzeć.
+function group(a) {
+  if (verdict(a)[0] === "no") return "over";
+  return room(a) > 0 && !sourceOld(a) ? "worth" : "check";
+}
+const GROUPS = [["worth", "Warto licytować", "Cena mieści się w limicie."],
+  ["check", "Do sprawdzenia", "Brakuje danych albo cena jest na granicy."],
+  ["over", "Za drogie", "Cena jest powyżej limitu."]];
+
 function ranking() {
   const prices=location.hash==='#wyceny';
   const all=live(), filtered=all.filter(a=>matches(a,true));
@@ -816,51 +858,44 @@ function ranking() {
   const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}</b></button>`;
   const grid=rows=>prices?quoteRows(rows):`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
   const split=!prices && ui.sort==="score";
-  const main=split?shown.filter(a=>a.value!=null):shown;
-  const unvalued=split?shown.filter(a=>a.value==null):[];
+  const groups=split?GROUPS.map(([id,title,note])=>{
+    const rows=shown.filter(a=>group(a)===id);
+    if(!rows.length) return "";
+    // Za drogie nie zasługują na pełną kartę: krótki wiersz wystarcza, żeby je przejrzeć.
+    const body=id==="over"?`<div class="shortList">${rows.map(compact).join("")}</div>`:grid(rows);
+    return `<h2 class="group ${id}">${title} <span>${rows.length}</span></h2><p class="groupNote">${note}</p>${body}`;
+  }).join(""):"";
   const known=all.filter(a=>a.transfer==="TAK" && a.extra_cost!=null).length;
-  const style=(id,label,icon)=>`<button data-layout="${id}" aria-label="${label}" title="${label}" aria-pressed="${!prices && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
+  const style=(id,label,icon)=>`<button data-layout="${id}" title="${label}" aria-pressed="${!prices && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
+  const express=filtered.filter(canWait).length;
   return `<section class="controls">
-    ${prices?"":priceMode()}
-    <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i budżet${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>${filterForm()}</details>
-    <div class="quick">${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}</div>
-    ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
-    <div class="metrics" role="group" aria-label="Wybierz grupę aukcji">${kpi("all",n||budget()!=null?"Po filtrach":"Wszystkie")}${kpi("below","W limicie")}${kpi("ending","Do 24 h")}${kpi("express",ui.wait?"Czekanie":"Express")}</div>
-    </section>
-    <div class="row between sortbar"><h2>${prices?"Wyceny":"Ranking"} <span>${shown.length}</span></h2>
-      <select aria-label="Sortowanie" data-sort>${options}</select>
+    <div class="metrics ${express?"four":""}" role="group" aria-label="Wybierz grupę aukcji">${kpi("all",n||budget()!=null?"Po filtrach":"Wszystkie")}${kpi("below","W limicie")}${kpi("ending","Do 24 h")}${express?kpi("express",ui.wait?"Czekanie":"Express"):""}</div>
+    <div class="toolbar">
       <div class="layout" role="group" aria-label="Widok">
         ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
         ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
         <a href="#wyceny" class="pricesLink ${prices?"selected":""}" ${prices?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Wyceny</a>
       </div>
     </div>
+    <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i sortowanie${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>
+      <label class="sortField">Kolejność<select aria-label="Sortowanie" data-sort>${options}</select></label>
+      <div class="quick">${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}</div>
+      ${prices?"":priceMode()}
+      ${filterForm()}</details>
+    ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
+    </section>
     ${prices?quoteIntro():""}
     ${slice==="express"?'<p class="hint beforeList">Aukcje wymagające Expressu przy transferze od razu po zakupie.</p>':""}
-    ${slice==="below"?'<p class="hint beforeList">Cena z ostatniego skanu mieści się w limicie bidu. Sprawdź aktualną licytację przed zakupem.</p>':""}
-    ${main.length?grid(main):""}
-    ${unvalued.length?`<h3 class="group">Bez naszej wyceny (${unvalued.length})</h3>${grid(unvalued)}`:""}
+    ${split && shown.length && !shown.some(a=>group(a)==="worth")?'<p class="nothing">Teraz żadna aukcja nie mieści się w limicie.</p>':""}
+    ${split?groups:shown.length?grid(shown):""}
     ${shown.length?"":empty(all.length?`Brak aukcji dla tego wyboru. <button data-clean>Pokaż wszystkie${budget()!=null?" w budżecie":""}</button>`:"Brak aktywnych aukcji w tym skanie.")}
-    <details class="card info"><summary>Dane i zasady rankingu</summary>
+    <details class="card info fold"><summary>Jak czytać ten panel?</summary>
+      <p><b>Licytuj najwyżej</b> to dolna granica naszej wyceny po odjęciu zapasu bezpieczeństwa i transferu. Liczymy ją od niższej z dwóch wartości: na Celeście i na obecnym świecie postaci. Niższy budżet obniża ten limit.</p>
+      <p>Na pasku zielone pole to ceny w limicie, a kropka to cena teraz. „Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. <a href="#market">Sprawdzian wyceny jest w zakładce Rynek</a>.</p>
+      <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje postacie, które można przenieść po zakupie bez dopłaty, oraz te na miejscu.</p>
       <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
-      <p>Limit bidu to dolna granica wyceny po odjęciu zapasu bezpieczeństwa i transferu. Jeśli ustawisz niższy budżet, limit spadnie. Liczba w kółku to ocena na 100 punktów.</p>
-      <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje tylko postacie, które można przenieść po zakupie bez dopłaty za Express, oraz te na miejscu.</p>
-      <p>„Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. Jak często się mylimy, pokazuje <a href="#market">sprawdzian w zakładce Rynek</a>.</p>
-      <p>„Różnica” to wycena pomniejszona o cenę aukcji i transfer. Wynik nie uwzględnia prowizji przy odsprzedaży.</p>
       <p>Bidy · <a href="https://exivatrade.com/" rel="noopener" target="_blank">Exiva Trade</a> · Opisy · <a href="https://tibia-wiki.com/en/CharacterBazaar" rel="noopener" target="_blank">Tibia-Wiki</a> · Światy · TibiaData</p>
     </details>`;
-}
-
-function ruler(a) {
-  if (a.value === null) return "";
-  const points = [a.value_low, a.value_high, a.bid, a.max_bid].filter(v => v !== null);
-  const max = Math.max(...points) * 1.08 || 1, at = v => `${Math.max(0, Math.min(100, 100 * v / max))}%`;
-  const mark = (v, color, width = 3) => v === null ? "" : `<div class="bar" style="left:calc(${at(v)} - ${width / 2}px);width:${width}px;background:${color};top:-4px;bottom:-4px"></div>`;
-  return `<div class="wf" style="grid-template-columns:1fr"><div class="track" style="margin:8px 0">
-    <div class="bar" style="left:${at(a.value_low)};width:calc(${at(a.value_high)} - ${at(a.value_low)});background:rgba(51,140,237,.35)"></div>
-    ${mark(a.value, "var(--blue)")}${mark(bidLimit(a), "var(--accent)")}${mark(a.bid, "#fff", 4)}</div></div>
-    <div class="legend"><span><i style="background:#fff"></i>bid</span><span><i style="background:var(--accent)"></i>limit bidu</span>
-    <span><i style="background:var(--blue)"></i>wartość i przedział</span><span>skala od 0 do ${tc(max)} TC</span></div>`;
 }
 
 function structure(a) {
@@ -884,7 +919,9 @@ function money(a) {
     + line("Transfer", routeText(a)) + line("Łącznie z transferem", overall(a));
   if (a.value === null) return out + `<p class="warn" style="margin-top:10px">Brak wyceny: ${esc(a.reason)}</p>`;
   const margin = DATA.safety_margin[a.confidence] ?? 0;
-  return out + line("Wartość rynkowa", `${tc(a.value)} TC`) + line("Przedział", `${tc(a.value_low)} – ${tc(a.value_high)} TC`)
+  return out + line(`Wartość na ${esc(a.world)}`, `${tc(a.value)} TC`) + line("Przedział", `${tc(a.value_low)} – ${tc(a.value_high)} TC`)
+    + (a.value_target == null ? "" : line("Wartość po przeniesieniu (" + esc(DATA.criteria?.target_world || "Celesta") + ")", `${tc(a.value_target)} TC`)
+      + `<p class="small dim">Limit i różnica liczą się od niższej z tych dwóch wartości.</p>`)
     + line("Różnica po kosztach", gapText(a)) + line("Zapas bezpieczeństwa", `${Math.round(margin * 100)}%`)
     + line("Limit z wyceny po odjęciu transferu", a.max_bid === null ? "brak danych lub transferu" : `${tc(a.max_bid)} TC`)
     + (offerCap(a)==null?"":line("Limit z budżetu po transferze",coins(offerCap(a))))
@@ -909,38 +946,37 @@ function detail(id) {
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
-  return `<p class="return"><a href="#${ui.returnTo}">${({ranking:"Ranking",wyceny:"Wyceny",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
-    <div class="card heroDetail"><div class="row between"><div class="row">${ring(a.score)}<div><h2 style="margin:0">${esc(a.name)}</h2>
-      <div class="dim small">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div>
-      <div class="sub">Koniec za ${endsIn(a)} · ${when(a.end_utc)}</div></div></div>${starButton(a.id)}</div>
+  const fold = (title, body) => `<details class="card fold"><summary>${title}</summary>${body}</details>`;
+  return `<p class="return"><a href="#${ui.returnTo}">‹ ${({ranking:"Ranking",wyceny:"Wyceny",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
+    <div class="card heroDetail listing tone-${verdict(a)[0]}">
+      <div class="head">${ring(a.score)}<div class="who"><h2>${esc(a.name)}</h2>
+        <div class="sub">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div></div>${starButton(a.id)}</div>
+      <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
+      ${decision(a)}
+      ${worth(a)}
       ${mainStats(a)}
-      <div class="row wrap"><a class="btn primary" href="${auctionUrl(a.id)}" target="_blank" rel="noopener">Otwórz na tibia.com</a>${compareButton(a.id)}</div></div>
-    ${canWait(a)?priceMode():""}
-    <div class="two"><section class="card">
-      <div class="row between"><h3>Cena i limit bidu</h3>${a.value==null?"":`<span class="badge">${esc(a.confidence)} wycena</span>`}</div>
-      ${priceInfo(a)}
+      ${costLine(a)}
       ${flags(a)}
       <p class="hint">${a.bid_type==="Current Bid"?"Ostatni odczyt bidu":"Minimum ofertowe bez zarejestrowanego bidu"} · ${when(a.source_at)}. Cena może wzrosnąć.</p>
-    </section>
-    ${routeBlock(a)}</div>
+      <div class="actions">${compareButton(a.id)}<a class="btn primary" href="${auctionUrl(a.id)}" target="_blank" rel="noopener">Otwórz na tibia.com</a></div></div>
+    ${canWait(a)?priceMode():""}
+    ${similarInfo(a) ? `<div class="card">${similarInfo(a)}</div>` : ""}
     ${quoteDetail(a)}
-    ${characterData(a)}
-    <div class="two"><section class="card"><h3>Jak powstał limit</h3>${ruler(a)}${money(a)}</section>
-      <section class="card"><h3>Struktura wyceny (TC)</h3>${structure(a)}</section></div>
-    <div class="two"><div class="card"><h3>Ocena ${a.score} / 100</h3>${score}
-      <p class="hint">Pokrycie danych w punktacji · ${tc(a.data_pct)}%. Wycena jest orientacyjna.</p></div>
-      <div class="card"><h3>Postać</h3><div class="nums" style="grid-template-columns:repeat(2,1fr)">
+    ${routeBlock(a)}
+    ${fold("Jak powstał limit", money(a))}
+    ${fold("Z czego składa się wycena", structure(a))}
+    ${fold("Ocena " + Math.round(a.score) + " na 100", score + `<p class="hint">Pokrycie danych w punktacji · ${tc(a.data_pct)}%. Wycena jest orientacyjna.</p>`)}
+    ${fold("Postać w szczegółach", `<div class="nums">
       ${stat("Sword", esc(a.sword ?? "?"))}${stat("Magic / shielding", `${esc(a.magic ?? "?")} / ${esc(a.shielding ?? "?")}`)}
       ${stat("Charm points", tc(a.charm))}${stat("Boss points", tc(a.boss))}
       ${stat("Gemy (greater)", `${esc(a.gems ?? "?")} (${esc(a.greater_gems ?? "?")})`)}${stat("Mastery / proficiencies", `${esc(a.mastery ?? "?")} / ${esc(a.proficiencies ?? "?")}`)}
       ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}</div>
       ${list("Brak na liście ukończonych", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
-      ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}</div></div>
+      ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}`)}
+    ${characterData(a)}
     <div class="card"><h3>Historia bidów</h3><div class="chart" data-chart="bids" data-id="${Number(a.id)}"></div>${historyTable(a.bid_history)}</div>
-    <div class="card"><h3>Najbliższe transakcje (sprzedane)</h3>${salesTable(a.comps)}</div>
-    <div class="card"><h3>Oferty niesprzedane (nie wchodzą do wyceny)</h3>${a.asking
-      ? `<p>${tc(a.asking.n)} podobnych postaci nie znalazło kupca. Mediana żądanej ceny: <b>${tc(a.asking.median)} TC</b>.</p>` : `<p class="dim">Brak podobnych.</p>`}</div>
-    ${a.previous_sales.length ? `<div class="card"><h3>Wcześniejsze sprzedaże tej nazwy</h3>${salesTable(a.previous_sales)}</div>` : ""}`;
+    ${fold("Podobne sprzedane postacie", salesTable(a.comps))}
+    ${a.previous_sales.length ? fold("Wcześniejsze sprzedaże tej nazwy", salesTable(a.previous_sales)) : ""}`;
 }
 
 function historyTable(history) {
@@ -950,13 +986,15 @@ function historyTable(history) {
 }
 
 const COMPARE = [
-  ["Ocena", a => a.score, "max"], ["Bid / minimum", a => a.bid, "min"], ["Nasz model", a => a.value, "max"],
+  ["Limit bidu", a => bidLimit(a), null], ["Bid / minimum", a => a.bid, "min"], ["Zapas TC", a=>room(a), "max", signed],
+  ["Po transferze", a => a.value_target ?? (a.world === DATA.criteria?.target_world ? a.value : null), "max"],
+  ["Ocena", a => a.score, "max"], ["Nasz model", a => a.value, "max"],
   ...["exiva","exevo"].map(key=>[QUOTES[key], a => a, null, a => {
     const q=quote(a,key);
     return `<a href="${quoteLink(a,key)}" ${outside}>${quoteText(q,true)} ↗</a><br><small>${quoteNote(q,key,a)}</small>`;
   }]),
-  ["Podobne sprzedane", a => a.similar?.median, null], ["Niesprzedane chciały", a => a.asking?.median, null],
-  ["Limit bidu", a => bidLimit(a), null], ["Zapas TC", a=>room(a), "max", signed], ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
+  ["Podobne sprzedane", a => a.similar?.median, null], ["Bez kupca przy", a => a.asking?.median, null],
+  ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
   ["Transfer TC", a => a.extra_cost, "min"], ["Razem TC", a => total(a), "min"],
   ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
   ["Limit z budżetu", a => offerCap(a), null], ["Level", a => a.level, "max"], ["Sword", a => a.sword, "max"],

@@ -139,8 +139,15 @@ def evaluate(row, worlds, valuator, weights, online=True):
     if d.get("proficiencies") is not None:
         ranked["mastery"] = sum(w["mastery"] is True for w in d["proficiencies"])
 
+    # Kto przenosi postać, temu liczy się wartość na świecie docelowym. Limit, różnica
+    # i ocena biorą niższą z dwóch kwot, żeby nie przepłacić za drogi świat.
+    moved = None
+    if hasattr(valuator, "on_world") and row["world"] != config.TARGET_WORLD:
+        moved = valuator.on_world(x, config.TARGET_WORLD, v)
+    safe = {**v, **moved} if moved and moved["value"] < v["value"] else v
+
     def scenario(cost):
-        money = scoring.money(v, row["bid"], cost, ok, weights)
+        money = scoring.money(safe, row["bid"], cost, ok, weights)
         points, parts, coverage = scoring.score(ranked, d.get("charm_available"), v,
                                                 money["gap_pct"], ok, weights, hours)
         total = row["bid"] + cost if cost is not None and row["bid"] is not None else None
@@ -168,6 +175,7 @@ def evaluate(row, worlds, valuator, weights, online=True):
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
         "quests": x["quests"], "bid_type": row["bid_type"], "bid": row["bid"],
         "value": v["value"], "value_low": v["low"], "value_high": v["high"],
+        "value_target": moved["value"] if moved else None,
         "confidence": v["confidence"] or "brak wyceny", "reason": v["reason"],
         "transfer": {True: "TAK", False: "NIE", None: "?"}[ok], "transfer_info": why,
         "end_utc": row["end"], "notes": ". ".join(notes),

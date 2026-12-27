@@ -220,6 +220,13 @@ class ValuationTests(unittest.TestCase):
         self.assertFalse(valuation.in_segment(dict(sale, sword=114)))
         self.assertFalse(valuation.in_segment(dict(sale, level=1200)))
 
+    def test_value_on_another_world(self):
+        out = self.v.value(self.typical)
+        same = self.v.on_world(self.typical, "Alpha", out)
+        self.assertEqual(same["value"], out["value"])
+        self.assertIsNone(self.v.on_world(self.typical, "Nieznany", out))
+        self.assertIsNone(self.v.on_world(self.typical, "Alpha", dict(out, value=None)))
+
     def test_refuses_without_data(self):
         for change in ({"boss": None}, {"sword": 40}, {"level": 2000}):
             out = self.v.value(dict(self.typical, **change))
@@ -414,6 +421,40 @@ class AlertTests(unittest.TestCase):
         item, = export.accuracy(store)
         self.assertEqual((item["value"], item["price"], item["sold"], item["similar_median"]),
                          (19000, 16000, True, 18000))
+
+    def test_limit_uses_lower_of_two_worlds(self):
+        store = Store(":memory:")
+        header, details = parser.parse_details(DETAILS)
+        header["auction_id"] = 42
+        store.save(header)
+        store.save_details(42, details)
+
+        class Fixed:
+            def __init__(self, moved):
+                self.moved = moved
+
+            def value(self, x):
+                return {"value": 30000, "low": 28000, "high": 32000, "confidence": "mocna",
+                        "reason": "", "comps": [], "asking": None, "effects": [], "structure": None}
+
+            def on_world(self, x, world, v):
+                return {"value": self.moved, "low": self.moved - 2000, "high": self.moved + 2000}
+
+            def previous_sales(self, name):
+                return []
+
+        worlds = {w: {"pvp_type": "Open PvP", "battleye_date": "release",
+                      "transfer_type": "regular"} for w in ("Alpha", "Celesta")}
+
+        def limit(moved):
+            row = monitor.bazaar_hunter.evaluate(
+                store.rows()[0], worlds, Fixed(moved), scoring.load_weights(), online=False)
+            self.assertEqual((row["value"], row["value_target"]), (30000, moved))
+            self.assertEqual(row["transfer"], "TAK")
+            return row["max_bid"] + row["extra_cost"]
+
+        self.assertEqual(limit(20000), 18000)   # niższa wartość na Celeście wyznacza limit
+        self.assertEqual(limit(40000), 28000)   # wyższa nie podnosi limitu
 
     def test_blocked_pauses_scan_and_warns_once(self):
         calls = []

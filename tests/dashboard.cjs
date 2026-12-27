@@ -46,6 +46,7 @@ assert.equal(matches({...regular,transfer_kind:"blocked",extra_cost:null}),false
 assert.equal(underMax({...regular,bid:10160}),true);
 assert.equal(underMax({...regular,bid:10161}),false);
 assert.equal(verdict({...regular,source_at:"2001-01-01T10:00:00Z"})[0],"check");
+assert.equal(verdict({...regular,bid:20000,source_at:"2001-01-01T10:00:00Z"})[0],"no");
 assert(!closedTable([{id:5,status:"pending",bid:12345}]).includes("niesprzedana"));
 assert(closedTable([{id:5,status:"pending",bid:12345}]).includes("Brak wyniku"));
 DATA.auctions.push({...regular,id:4,end_utc:"2001-01-01T10:00:00Z"});
