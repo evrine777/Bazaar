@@ -1147,6 +1147,7 @@ function header() {
   $("#freshness").textContent = last ? `Skan ${when(last)} · co ok. godzinę` : "Skaner nie wykonał jeszcze udanego skanu";
   if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
   else if (age > 180) banner.push("Dane mają ponad 3 godziny. Sprawdź zakładkę Actions na GitHubie.");
+  if (DATA.status.skipped_stale) banner.push("Pominięte EK z nieaktualną ceną: "+Number(DATA.status.skipped_stale)+".");
   if (!DATA.status.valuation) banner.push("Brak naszej wyceny w ostatnim skanie. Wyceny portali są niezależne.");
   if (loadError) banner.push("Brak nowego odczytu z GitHuba. Wyświetlam ostatni zapisany skan.");
   $("#banner").innerHTML = banner.map(t => `<div class="note">${esc(t)}</div>`).join("");
@@ -1161,6 +1162,7 @@ function render() {
   if (count) count.textContent = compared ? " ("+compared+")" : "";
   const navPage=route.startsWith("a/")?ui.returnTo:route;
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(navPage==="wyceny"?"ranking":navPage)));
+  if (route==="flipy") { Flips.open(); return; }
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
       ? "<h2>Skaner nie zapisał jeszcze danych</h2><p>Uruchom w GitHub Actions workflow „Bazaar Hunter Live” w trybie <b>run</b>, poczekaj kilka minut i odśwież stronę. Nic tu nie jest udawane: bez danych strona zostaje pusta.</p>"
@@ -1287,6 +1289,7 @@ addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidt
 addEventListener("scroll", () => { $("#tip").style.display = "none"; }, { passive: true });
 
 function updateClocks() {
+  if (location.hash==="#flipy") { Flips.tick(); return; }
   if (!DATA || document.hidden) return;
   const typing = document.activeElement?.matches("input,textarea,select");
   let expired=false;
@@ -1305,6 +1308,10 @@ function timingKey() {
 
 let running=null;
 async function refresh(fresh = false) {
+  if (location.hash==="#flipy" && (fresh || view.querySelector("#flip-root"))) {
+    if (!fresh && !running) running=loadData().finally(()=>{running=null});
+    return Flips.refresh(fresh);
+  }
   if (running && fresh) await running;
   if (!running) running=loadData(fresh).finally(()=>{running=null});
   await running;
@@ -1320,7 +1327,7 @@ $("#reload").addEventListener("click", async e => {
   b.textContent = "Wczytuję…";
   const before = DATA?.generated_at;
   try { await refresh(true); } finally { b.disabled = false; b.textContent = "Odśwież"; }
-  refreshNote(before);
+  if(location.hash!=="#flipy") refreshNote(before);
 });
 function refreshNote(before) {
   if (loadError || !DATA) return; // nagłówek pokazuje już błąd
@@ -1337,7 +1344,7 @@ async function boot() {
   if (document.querySelector("meta[name=repository]")) {
     try { await readData("initial.json"); } catch { /* GitHub remains the primary source */ }
   }
-  if (DATA) render();
+  if (DATA || location.hash==="#flipy") render();
   await refresh();
 }
 boot();
