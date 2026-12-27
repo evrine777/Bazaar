@@ -72,6 +72,20 @@ assert(accuracyCard().includes("Za mało wyników"));
 assert(!/undefined|NaN/.test(accuracyCard()));
 DATA.accuracy=[];
 assert(accuracyCard().includes("Czekam na pierwsze wyniki"));
+// Druga kwota: między limitem okazji a ceną podobnych postaci cena jest rynkowa, nie za wysoka.
+const two={...regular,value:29000,max_bid:20000,market_bid:24000,similar:{n:8,median:26000,days:45}};
+assert.equal(marketLimit(two),24000);
+assert.equal(verdict({...two,bid:20000})[0],"check");
+assert.equal(verdict({...two,bid:19000})[0],"yes");
+assert.equal(verdict({...two,bid:23000})[0],"fair");
+assert.equal(group({...two,bid:23000}),"fair");
+assert.equal(verdict({...two,bid:24001})[0],"no");
+assert(verdict({...two,bid:24001})[1].includes("ponad rynek"));
+assert(decision({...two,bid:23000}).includes("Rynkowo do"));
+assert(rail({...two,bid:23000}).includes("fairZone"));
+assert(decision({...two,market_bid:18000,bid:19000}).includes("Celuj w niższą"));
+assert(!/undefined|NaN/.test(decision({...two,market_bid:null,similar:null,bid:21000})));
+assert.equal(verdict({...two,market_bid:null,bid:21000})[0],"no");
 console.log("Pass: similar prices, doubtful estimate, valuation check");
 const listing={...regular,name:"Test One",level:811,confidence:"mocna",
   exiva:{median:45678},exiva_quote:{low:6000,high:30000,label:"arbitrage",access:"account",tc:12345},

@@ -15,7 +15,6 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from statistics import median
 
 import requests
 
@@ -153,8 +152,11 @@ def evaluate(row, worlds, valuator, weights, online=True):
     shop = [x[k] for k in features.STORE]
     ranked["store"] = None if None in shop else sum(shop)
 
+    similar = valuator.market(v["comps"]) if hasattr(valuator, "market") else None
+
     def scenario(cost):
-        money = scoring.money(safe, row["bid"], cost, ok, weights)
+        money = scoring.money(safe, row["bid"], cost, ok, weights,
+                              similar["median"] if similar else None)
         points, parts, coverage = scoring.score(ranked, v, money["gap_pct"], ok, weights,
                                                 hours, at_home=row["world"] == config.TARGET_WORLD)
         total = row["bid"] + cost if cost is not None and row["bid"] is not None else None
@@ -172,8 +174,6 @@ def evaluate(row, worlds, valuator, weights, online=True):
             notes.append("transfer niepotwierdzony")
         if hours > 24:
             notes.append(f"do końca {hours / 24:.1f} dnia".replace(".", ",") + ", bid może mocno wzrosnąć")
-    prices = [s["price"] for s in v["comps"]]
-    similar = {"n": len(prices), "median": round(median(prices))} if prices else None
     return {
         **route, **immediate, "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],

@@ -202,6 +202,26 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([features.from_scan(800, "A", {})[k] for k in features.STORE], [None] * 3)
 
 
+class MarketPriceTests(unittest.TestCase):
+    def test_recent_sales_first_then_longer_window(self):
+        import valuation
+        v = object.__new__(valuation.Valuator)
+        v.cut = "2026-12-18"
+        fresh = [{"end": "2026-12-01", "price": p} for p in (10, 11, 12, 13, 14)]
+        old = [{"end": "2026-08-01", "price": 30}] * 9
+        self.assertEqual(v.market(fresh + old), {"n": 5, "median": 12, "days": 45})
+        self.assertEqual(v.market(fresh[:4] + old)["days"], 180)
+        self.assertIsNone(v.market(fresh[:4]))
+
+    def test_market_bid_subtracts_transfer(self):
+        w = scoring.load_weights()
+        value = {"value": 20000, "low": 17000, "confidence": "mocna"}
+        self.assertEqual(scoring.money(value, 9000, 750, True, w, 15000)["market_bid"], 14250)
+        self.assertEqual(scoring.money(value, 9000, 750, True, w, 25000)["market_bid"], 19250)
+        self.assertEqual(scoring.money(value, 9000, 750, True, w)["market_bid"], 19250)
+        self.assertIsNone(scoring.money(value, 9000, None, True, w, 15000)["market_bid"])
+
+
 class ModelDateTests(unittest.TestCase):
     def test_estimates_use_the_newest_price_level(self):
         import datetime as dt

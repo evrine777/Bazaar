@@ -67,7 +67,8 @@ Po aktualizacji z etapu 1 zostaw plik `bazaar.db`; szczegóły trwających aukcj
 | bid / minimum | to, co strona pokazuje teraz. To nie jest cena końcowa |
 | wartość | szacunek z cen transakcyjnych, z przedziałem (w teście trafiało w niego 6 na 10) |
 | różnica TC i % | wartość minus (bid + transfer) |
-| max oferta | dolna granica przedziału, minus zapas, minus transfer |
+| okazja do (max oferta) | dolna granica przedziału, minus zapas, minus transfer |
+| rynkowo do | niższa z dwóch: szacunek modelu lub mediana podobnych sprzedanych (45, 90 lub 180 dni, min. 5), minus transfer |
 | próg odsprzedaży | wartość po 12% prowizji i 50 TC opłaty |
 | ocena 0-100 | ważona ocena atrakcyjności, nie wartość |
 | wiarygodność | ile jest porównań i czy zgadzają się z modelem |

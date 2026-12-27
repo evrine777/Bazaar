@@ -98,7 +98,7 @@ details.card>summary span{margin-left:auto;color:var(--accent);font-weight:600;f
 /* ---------- grupy ---------- */
 .group{display:flex;align-items:center;gap:9px;margin:22px 2px 0}
 .group::before{content:"";width:10px;height:10px;border-radius:99px;background:var(--dim)}
-.group.worth::before{background:var(--good)}.group.check::before{background:var(--warn)}.group.over::before{background:var(--bad)}
+.group.worth::before{background:var(--good)}.group.fair::before{background:#e8c04a}.group.check::before{background:var(--warn)}.group.over::before{background:var(--bad)}
 .group span{font:600 16px var(--num);color:var(--dim)}
 .groupNote{font-size:13px;color:var(--dim);margin:2px 2px 10px}
 .nothing{margin:14px 2px 0;color:var(--dim);font-size:14px}
@@ -108,6 +108,7 @@ details.card>summary span{margin-left:auto;color:var(--accent);font-weight:600;f
 article[data-aid]{scroll-margin-top:96px}
 .listing{display:flex;flex-direction:column;border:1px solid var(--line)}
 .listing.tone-yes{border-color:#2f6e59}
+.listing.tone-fair,.compact.tone-fair{border-color:#6b5420}
 .head{display:flex;gap:12px;align-items:flex-start}
 .head .who{min-width:0;flex:1}
 .head h2{margin:0;overflow-wrap:anywhere}
@@ -126,7 +127,9 @@ time.warn{color:var(--warn)}
 .decide b{display:block;font:750 27px/1.2 var(--num);letter-spacing:-.4px;white-space:nowrap}
 .decide b i{font-size:13px;font-weight:600;color:var(--dim)}
 .limitBox b{color:var(--accent)}
-.nowBox{text-align:right}
+.priceRow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:8px;padding:8px 12px;border-radius:14px;border:1px solid var(--line)}
+.priceRow span{font-size:14px;color:var(--dim)}.priceRow em{font-style:normal;font-size:12px}
+.priceRow b{font:750 24px/1.2 var(--num);white-space:nowrap}.priceRow b i{font-size:13px;font-weight:600;color:var(--dim)}
 .decide em{display:block;font-style:normal;font-size:12px;color:var(--dim)}
 .decide .nobids{color:var(--warn)}
 .rail{position:relative;height:10px;margin:14px 7px 0;border-radius:99px;background:#4a2a34}
@@ -134,6 +137,9 @@ time.warn{color:var(--warn)}
 .rail .safe{left:0;top:0;bottom:0;border-radius:99px 0 0 99px;background:#22614b}
 .rail .edge{top:-4px;bottom:-4px;width:3px;margin-left:-1.5px;background:var(--accent);border-radius:2px}
 .rail .dot{top:-3px;width:16px;height:16px;margin-left:-8px;border-radius:99px;background:var(--good);border:3px solid var(--text)}
+.rail .fairZone{top:0;bottom:0;background:#6b5420}
+.rail .edge.market{background:var(--warn)}
+.rail.fair .dot{background:var(--warn)}
 .rail.over .dot{background:var(--bad)}
 .verdictRow{margin-top:12px;display:flex}
 .status{display:inline-flex;align-items:center;font-size:14px;line-height:1.35;font-weight:700;border-radius:10px;padding:7px 11px;background:var(--card2)}
@@ -141,6 +147,7 @@ time.warn{color:var(--warn)}
 .status.yes{background:#143c31;color:var(--good)}
 .status.check{background:#3a2e19;color:#ffd58a}
 .status.no{background:#3c222c;color:#ffb0b0}
+.status.fair{background:#4a3a14;color:#ffe08a}
 .doubtLine{font-size:13px;color:var(--warn);margin-top:8px}
 .worth{margin-top:12px}
 .worth>div{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line)}
@@ -207,8 +214,8 @@ table.compare{table-layout:fixed;width:100%}
 .compare td:first-child{overflow-wrap:break-word}
 .compare th:first-child{width:106px}.compare th a{display:block;margin-bottom:4px;font:700 15px var(--num)}
 .compare td:first-child,.compare th:first-child{position:sticky;left:0;z-index:1;background:var(--card);color:var(--dim)}
-.compare tr:nth-child(-n+5) td{font-weight:700;color:var(--text);background:var(--card2)}
-.compare tr:nth-child(-n+5) td:first-child{color:var(--dim);font-weight:550}
+.compare tr:nth-child(-n+6) td{font-weight:700;color:var(--text);background:var(--card2)}
+.compare tr:nth-child(-n+6) td:first-child{color:var(--dim);font-weight:550}
 .compare td.best,.compare tr td.best{color:var(--accent);font-weight:700}
 .compare th button{padding:0 10px;min-height:36px;min-width:36px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}

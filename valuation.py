@@ -34,6 +34,10 @@ SEGMENT_SWORD = 115
 SEGMENT_FOLDS = 2
 SEGMENT_MIN = 100
 CLASSES = ("mocna", "średnia", "słaba")
+# Cena rynkowa podobnych: najpierw świeże sprzedaże, bo ceny się zmieniają. Test 27.12.2026
+# (n=590): 45→90→180 dni myli się typowo o 16,3% i zawyża o 3,8%; samo 180 dni: 17,2% i 6,2%.
+MARKET_WINDOWS = (45, 90, 180)
+MARKET_MIN = 5
 # grupy cech do pokazania, z czego składa się wycena
 GROUPS = [("Level", ["level"]), ("Sword", ["sword"]),
           ("Charm points", ["charm", "charm_expansion"]),
@@ -272,6 +276,14 @@ class Valuator:
         return {"baseline": int(round(prices[0])), "final": int(round(prices[-1])),
                 "steps": [{"label": label, "delta": int(round(prices[i + 1] - prices[i]))}
                           for i, (label, _) in enumerate(GROUPS)]}
+
+    def market(self, comps):
+        """Za ile szły podobne postacie: mediana z najświeższego okresu z dość dużą próbą."""
+        for days in MARKET_WINDOWS:
+            prices = [s["price"] for s in comps if s["end"] >= shift(self.cut, -days)]
+            if len(prices) >= MARKET_MIN:
+                return {"n": len(prices), "median": round(float(np.median(prices))), "days": days}
+        return None
 
     def asking(self, x):
         """Oferty, których nikt nie kupił (tylko informacja, nie wchodzą do wyceny)."""
