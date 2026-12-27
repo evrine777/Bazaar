@@ -286,7 +286,8 @@ def get_valuator(today):
             cached = pickle.load(f)
     except Exception as e:  # brak pliku albo niezgodny format: uczymy od nowa
         print(f"Brak modelu w cache ({type(e).__name__})")
-    if cached and cached["day"] == today:
+    # Model z cache bez korekty dla mocnych knightów pochodzi ze starszej wersji.
+    if cached and cached["day"] == today and "segment" in cached["valuator"].__dict__:
         return cached["valuator"]
     try:
         fresh = bazaar_hunter.load_valuator()
@@ -344,6 +345,8 @@ def run(store, discord, settings, now=None, online=True):
     seen = set(state.get("seen_ids") or [])
     valuator = get_valuator(now.date().isoformat()) if online else None
     rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
+    for row in rows:
+        store.save_prediction(row, now)
     dashboard = export.build(store, state, rows, valuator, True, now)
     dashboard["status"]["skipped_stale"] = getattr(store, "skipped_stale", 0)
     if online:

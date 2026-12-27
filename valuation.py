@@ -18,6 +18,13 @@ REQUIRED = ("level", "sword", "charm", "boss")
 CORRECTION_DAYS = 30
 CORRECTION_SHRINK = 0.7
 CALIBRATION_LEVELS = (600, 1100)
+# Mocne knighty model zawyżał bardziej niż resztę rynku. Dodatkowy mnożnik z błędów
+# dwóch ostatnich 30-dniowych testów; w sprawdzeniu 26.12.2026 (n=579) typowy błąd
+# spadł z 13,5% do 12,0%, a zawyżenia o ponad 20% z 26% do 18%.
+SEGMENT_LEVELS = (700, 1100)
+SEGMENT_SWORD = 115
+SEGMENT_FOLDS = 2
+SEGMENT_MIN = 100
 CLASSES = ("mocna", "średnia", "słaba")
 # grupy cech do pokazania, z czego składa się wycena
 GROUPS = [("Level", ["level"]), ("Sword", ["sword"]),
@@ -127,7 +134,24 @@ def backtest(sales, folds=3, levels=CALIBRATION_LEVELS):
     return results
 
 
+def in_segment(x):
+    return (SEGMENT_LEVELS[0] <= x["level"] <= SEGMENT_LEVELS[1]
+            and (x["sword"] or 0) >= SEGMENT_SWORD)
+
+
+def segment_factor(results):
+    """Mnożnik dla mocnych knightów z ostatnich testów wstecznych; 1.0 przy małej próbie."""
+    cuts = sorted({r["cut"] for r in results})[-SEGMENT_FOLDS:]
+    ratios = [r["sale"]["price"] / r["estimate"] for r in results
+              if r["cut"] in cuts and in_segment(r["sale"])]
+    if len(ratios) < SEGMENT_MIN:
+        return 1.0
+    return float(min(1.15, max(0.85, np.median(ratios))))
+
+
 class Valuator:
+    segment = 1.0  # starszy model z cache nie ma tej wartości
+
     def __init__(self, sales, unsold=(), today=None):
         if len(sales) < 1000:
             raise ValueError(f"Za mało transakcji do wyceny ({len(sales)})")
@@ -140,6 +164,9 @@ class Valuator:
         self.cut = cut
         self.comparables = Comparables(sales)
         results = backtest(sales)
+        self.segment = segment_factor(results)
+        results = [dict(r, estimate=r["estimate"] * (self.segment if in_segment(r["sale"]) else 1.0))
+                   for r in results]
         self.bands = {}
         for grade in CLASSES:
             errors = np.array([np.log(r["sale"]["price"] / r["estimate"])
@@ -149,6 +176,10 @@ class Valuator:
                     "low": float(np.exp(np.quantile(errors, 0.2))),
                     "high": float(np.exp(np.quantile(errors, 0.8))),
                     "error": float(np.median(np.abs(np.expm1(-errors)))), "n": len(errors)}
+
+    def scale(self, x):
+        """Mnożnik rynkowy dla postaci; to samo dla wyceny i jej rozkładu."""
+        return self.factor * (self.segment if in_segment(x) else 1.0)
 
     def value(self, x):
         out = {"value": None, "low": None, "high": None, "confidence": None, "reason": "",
@@ -162,7 +193,7 @@ class Valuator:
             return out
         comps = self.comparables.find(x, self.cut)
         out["comps"] = comps
-        estimate = float(self.model.predict([x])[0]) * self.factor
+        estimate = float(self.model.predict([x])[0]) * self.scale(x)
         out["asking"] = self.asking(x)
         grade, why = classify(estimate, comps)
         age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.last)).days
@@ -194,7 +225,7 @@ class Valuator:
                 variants.append({**x, key: middle})
         if not variants:
             return []
-        other = self.model.predict(variants) * self.factor
+        other = self.model.predict(variants) * self.scale(x)
         found = [(labels[k], x[k], round(m), float(estimate - v))
                  for (k, m), v in zip(keys, other) if abs(estimate - v) >= 0.02 * estimate]
         return sorted(found, key=lambda e: -abs(e[3]))[:4]
@@ -214,7 +245,7 @@ class Valuator:
         for _, keys in GROUPS:
             current = {**current, **{k: x.get(k) for k in keys}}
             steps.append(current)
-        prices = self.model.predict(steps) * self.factor
+        prices = self.model.predict(steps) * self.scale(x)
         return {"baseline": int(round(prices[0])), "final": int(round(prices[-1])),
                 "steps": [{"label": label, "delta": int(round(prices[i + 1] - prices[i]))}
                           for i, (label, _) in enumerate(GROUPS)]}

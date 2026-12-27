@@ -51,6 +51,27 @@ assert(closedTable([{id:5,status:"pending",bid:12345}]).includes("Brak wyniku"))
 DATA.auctions.push({...regular,id:4,end_utc:"2001-01-01T10:00:00Z"});
 assert.equal(find(4),undefined);
 console.log("Pass: budget, transfer, fallback, stale and expired auctions");
+ui.filters={};
+const doubt={...regular,value:29000,max_bid:25000,similar:{n:5,median:26000},asking:{n:33,median:28000}};
+assert.equal(uncertain(doubt),false);
+assert.equal(uncertain({...doubt,value:30000,similar:{n:5,median:25000}}),true);
+assert.equal(verdict({...doubt,similar:{n:5,median:25000}})[0],"check");
+assert(verdict({...doubt,similar:{n:5,median:25000}})[1].includes("niepewny"));
+assert.equal(verdict(doubt)[0],"yes");
+assert.equal(verdict({...doubt,bid:26000,similar:{n:5,median:25000}})[0],"no");
+assert(similarInfo(doubt).includes("bez kupca"));
+assert.equal(similarInfo(regular),"");
+const results=[{id:1,name:"A",value:11000,price:10000,sold:true},{id:2,name:"B",value:9000,price:10000,sold:true},
+  {id:3,name:"C",value:20000,price:15000,sold:false},{id:4,name:"D",value:12000,price:13000,sold:false}];
+const s=accuracyStats(results);
+assert.equal(s.sold,2); assert.equal(s.close,2); assert.equal(s.unsold,2); assert.equal(s.overpriced,1);
+assert(Math.abs(s.error-0.1)<1e-9); assert(Math.abs(s.bias)<1e-9);
+DATA.accuracy=results;
+assert(accuracyCard().includes("Za mało wyników"));
+assert(!/undefined|NaN/.test(accuracyCard()));
+DATA.accuracy=[];
+assert(accuracyCard().includes("Czekam na pierwsze wyniki"));
+console.log("Pass: similar prices, doubtful estimate, valuation check");
 const listing={...regular,name:"Test One",level:811,confidence:"mocna",
   exiva:{median:45678},exiva_quote:{low:6000,high:30000,label:"arbitrage",access:"account",tc:12345},
   exevo_quote:{access:"pro"}};

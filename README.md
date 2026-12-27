@@ -79,6 +79,12 @@ Wagi zmieniają tylko ocenę 0-100. Nie zmieniają szacunku w TC.
 
 ## Jak powstaje wycena
 Gradient boosting na sprzedanych Knightach od level 300, z korektą na ceny z ostatnich 30 dni.
+Dla levelu 700-1100 i sword 115+ dochodzi druga korekta z dwóch ostatnich testów wstecznych
+(sprawdzenie 26.12.2026, n=579: typowy błąd 13,5% → 12,0%, zawyżenia o ponad 20% z 26% do 18%).
+
+**Sprawdzian wyceny:** skaner zapamiętuje ostatnią wycenę przed końcem aukcji i po zakończeniu
+zestawia ją z ceną sprzedaży (zakładka Rynek). Karta aukcji pokazuje też mediany podobnych
+postaci. Gdy nasza kwota jest ponad 15% wyższa od sprzedanych, zapas jest oznaczony jako niepewny.
 Cechy: level, sword, magic, shielding, charm, boss, promotion points, animus, mounty, outfity,
 achievement points, charm expansion, prey slot, weekly expansion, gemy (w tym greater), fragmenty,
 proficiencies, mastery, tiery przedmiotów, świat.

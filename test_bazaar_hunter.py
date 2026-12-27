@@ -209,6 +209,17 @@ class ValuationTests(unittest.TestCase):
         self.assertLess(out["low"], out["value"])
         self.assertGreater(out["high"], out["value"])
 
+    def test_segment_correction(self):
+        sale = {"level": 850, "sword": 124, "price": 9000}
+        recent = [{"cut": "2026-11-01", "sale": sale, "estimate": 10000}] * 100
+        old = [{"cut": "2026-09-01", "sale": sale, "estimate": 5000}] * 500
+        other = [{"cut": "2026-10-01", "sale": dict(sale, sword=100), "estimate": 1}] * 500
+        self.assertAlmostEqual(valuation.segment_factor(old + other + recent), 0.9)
+        self.assertEqual(valuation.segment_factor(recent[:99]), 1.0)
+        self.assertTrue(valuation.in_segment(sale))
+        self.assertFalse(valuation.in_segment(dict(sale, sword=114)))
+        self.assertFalse(valuation.in_segment(dict(sale, level=1200)))
+
     def test_refuses_without_data(self):
         for change in ({"boss": None}, {"sword": 40}, {"level": 2000}):
             out = self.v.value(dict(self.typical, **change))
@@ -382,6 +393,27 @@ class AlertTests(unittest.TestCase):
         item = data["auctions"][0]
         self.assertEqual((item["name"], item["value"], data["market"]), ("Test Knight", None, None))
         self.assertEqual([h["bid"] for h in item["bid_history"]], [12500])
+
+    def test_estimate_kept_until_result(self):
+        store = Store(":memory:")
+        header, details = parser.parse_details(DETAILS)
+        header["auction_id"] = 42
+        store.save(header)
+        store.save_details(42, details)
+        end = dt.datetime.fromisoformat(header["end"])
+        row = {"id": 42, "end_utc": header["end"], "value": 20000, "value_low": 17000,
+               "value_high": 23000, "confidence": "mocna", "similar": {"n": 5, "median": 18000}}
+        before = end - dt.timedelta(hours=2)
+        store.save_prediction(row, before)
+        store.save_prediction(dict(row, value=19000), before + dt.timedelta(hours=1))
+        store.save_prediction(dict(row, value=1), end)          # po końcu nic nie nadpisuje
+        store.save_prediction(dict(row, value=None), before)    # brak wyceny też nie
+        self.assertEqual(export.accuracy(store), [])
+        store.save(dict(header, status="finished", bid=16000, bid_type="Winning Bid"))
+        store.mark_final(42)
+        item, = export.accuracy(store)
+        self.assertEqual((item["value"], item["price"], item["sold"], item["similar_median"]),
+                         (19000, 16000, True, 18000))
 
     def test_blocked_pauses_scan_and_warns_once(self):
         calls = []

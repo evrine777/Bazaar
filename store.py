@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS history(
   bid INTEGER, bid_type TEXT, end TEXT, status TEXT);
 CREATE INDEX IF NOT EXISTS history_auction ON history(auction_id);
 CREATE TABLE IF NOT EXISTS worlds(name TEXT PRIMARY KEY, data TEXT, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS predictions(
+  auction_id INTEGER PRIMARY KEY, seen_at TEXT, end TEXT, value INTEGER, low INTEGER,
+  high INTEGER, confidence TEXT, similar_median INTEGER, similar_n INTEGER);
 """
 
 
@@ -68,6 +71,28 @@ class Store:
     def history(self, auction_id):
         return self.db.execute("SELECT * FROM history WHERE auction_id=? ORDER BY id",
                                (auction_id,)).fetchall()
+
+    def save_prediction(self, r, seen_at):
+        """Ostatnia wycena sprzed końca aukcji, do porównania z ceną sprzedaży."""
+        if r["value"] is None or datetime.fromisoformat(r["end_utc"]) <= seen_at:
+            return
+        similar = r.get("similar") or {}
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO predictions VALUES(?,?,?,?,?,?,?,?,?)",
+                (r["id"], seen_at.isoformat(timespec="seconds"), r["end_utc"], r["value"],
+                 r["value_low"], r["value_high"], r["confidence"],
+                 similar.get("median"), similar.get("n")))
+
+    def accuracy(self):
+        """Zakończone aukcje z zapamiętaną wcześniej wyceną. Anulowane pomijamy."""
+        return self.db.execute(
+            """SELECT a.auction_id AS id, a.name, a.level, a.end, a.bid AS price,
+                      a.bid_type, p.seen_at, p.value, p.low, p.high, p.confidence,
+                      p.similar_median
+               FROM predictions p JOIN auctions a USING(auction_id)
+               WHERE a.final=1 AND a.status='finished' AND a.bid IS NOT NULL
+               ORDER BY a.end DESC LIMIT 500""").fetchall()
 
     def set_worlds(self, worlds):
         with self.db:

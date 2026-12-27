@@ -277,6 +277,19 @@ const stat = (title, value) => `<span>${title} <b>${value == null ? "–" : tc(v
 const mainStats = a => `<div class="stats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
 const priceType = a => a.bid_type === "Current Bid" ? "Bid" : "Minimum";
 const noBids = a => a.bid_type === "Minimum Bid" ? "bez ofert" : "";
+// Próg sprawdzony na archiwum: wycena ponad 15% nad podobnymi częściej bywała mocno zawyżona.
+const UNCERTAIN = 0.15;
+const above = a => a.value != null && a.similar?.median > 0 ? a.value / a.similar.median - 1 : null;
+const uncertain = a => above(a) > UNCERTAIN;
+function similarInfo(a) {
+  const parts = [];
+  if (a.similar) parts.push(`sprzedane za <b>${coins(a.similar.median)}</b> <small>(${tc(a.similar.n)})</small>`);
+  if (a.asking) parts.push(`bez kupca przy <b>${coins(a.asking.median)}</b> <small>(${tc(a.asking.n)})</small>`);
+  if (!parts.length) return "";
+  return `<div class="similar ${uncertain(a) ? "doubt" : ""}">
+    <div>Podobne postacie · mediana</div><div>${parts.join(" · ")}</div>
+    ${uncertain(a) ? `<div class="why">Nasza wycena jest o ${Math.round(100 * above(a))}% wyższa od sprzedanych. Takie wyceny częściej były zawyżone.</div>` : ""}</div>`;
+}
 function verdict(a) {
   if (a.transfer === "NIE") return ["no", "Transfer niedostępny"];
   if (a.transfer_kind === "unknown") return ["check", "Brak terminu transferu"];
@@ -287,7 +300,8 @@ function verdict(a) {
   if (room(a) === null) return ["check","Brak wiarygodnej wyceny"];
   if (sourceOld(a)) return ["check","Sprawdź aktualną cenę"];
   if (room(a) === 0) return ["check","Na granicy limitu"];
-  return room(a) > 0 ? ["yes",`Zapas ${coins(room(a))}`] : ["no",`${coins(-room(a))} ponad limit`];
+  if (room(a) < 0) return ["no",`${coins(-room(a))} ponad limit`];
+  return uncertain(a) ? ["check",`Zapas ${coins(room(a))} · niepewny`] : ["yes",`Zapas ${coins(room(a))}`];
 }
 const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
 function flags(a) {
@@ -308,7 +322,8 @@ function priceInfo(a) {
     <div class="sumLine"><span>Łącznie z transferem</span><strong>${overall(a)}</strong></div>
     <div class="feeLine"><span>${priceType(a)} ${coins(a.bid)}${noBids(a) ? ` · <em class="nobids">${noBids(a)}</em>` : ""}</span><span class="${canWait(a)&&!a.deferred || a.transfer!=="TAK"?"warn":""}">${routeText(a)}</span></div>
     ${altText}</div>
-    <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>`;
+    <div class="limitRow"><div><small>Limit bidu${cheaper(a) ? " z budżetu" : " z wyceny"}</small><b>${coins(bidLimit(a))}</b></div>${statusLine(a)}</div>
+    ${similarInfo(a)}`;
 }
 
 /* Independent prices for a single listing. No budget or scoring inputs here. */
@@ -830,6 +845,7 @@ function ranking() {
       <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
       <p>Limit bidu to dolna granica wyceny po odjęciu zapasu bezpieczeństwa i transferu. Jeśli ustawisz niższy budżet, limit spadnie. Liczba w kółku to ocena na 100 punktów.</p>
       <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje tylko postacie, które można przenieść po zakupie bez dopłaty za Express, oraz te na miejscu.</p>
+      <p>„Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. Jak często się mylimy, pokazuje <a href="#market">sprawdzian w zakładce Rynek</a>.</p>
       <p>„Różnica” to wycena pomniejszona o cenę aukcji i transfer. Wynik nie uwzględnia prowizji przy odsprzedaży.</p>
       <p>Bidy · <a href="https://exivatrade.com/" rel="noopener" target="_blank">Exiva Trade</a> · Opisy · <a href="https://tibia-wiki.com/en/CharacterBazaar" rel="noopener" target="_blank">Tibia-Wiki</a> · Światy · TibiaData</p>
     </details>`;
@@ -939,6 +955,7 @@ const COMPARE = [
     const q=quote(a,key);
     return `<a href="${quoteLink(a,key)}" ${outside}>${quoteText(q,true)} ↗</a><br><small>${quoteNote(q,key,a)}</small>`;
   }]),
+  ["Podobne sprzedane", a => a.similar?.median, null], ["Niesprzedane chciały", a => a.asking?.median, null],
   ["Limit bidu", a => bidLimit(a), null], ["Zapas TC", a=>room(a), "max", signed], ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
   ["Transfer TC", a => a.extra_cost, "min"], ["Razem TC", a => total(a), "min"],
   ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
@@ -989,14 +1006,49 @@ function watchList() {
     <p class="small dim" style="margin-top:12px">Gwiazdki zapisują się na tym urządzeniu. Discord wysyła alerty według ustawień skanera.</p>`;
 }
 
+/* Wycena zapamiętana przed końcem aukcji obok tego, co się faktycznie stało. */
+function accuracyStats(items) {
+  const sold = items.filter(i => i.sold && i.price > 0 && i.value > 0);
+  const diffs = sold.map(i => i.value / i.price - 1).sort((a, b) => a - b);
+  const middle = list => list.length ? (list[Math.floor((list.length - 1) / 2)] + list[Math.ceil((list.length - 1) / 2)]) / 2 : null;
+  const unsold = items.filter(i => !i.sold && i.value > 0);
+  return { sold: sold.length, error: middle(diffs.map(Math.abs).sort((a, b) => a - b)), bias: middle(diffs),
+    close: diffs.filter(d => Math.abs(d) <= 0.2 + 1e-9).length,
+    unsold: unsold.length, overpriced: unsold.filter(i => i.price < i.value).length };
+}
+
+function accuracyCard() {
+  const items = DATA.accuracy || [], s = accuracyStats(items);
+  const percent = v => `${Math.round(100 * v)}%`;
+  const head = `<div class="card accuracy"><h3>Sprawdzian naszej wyceny</h3>`;
+  if (!items.length) return head + `<p class="dim">Czekam na pierwsze wyniki. Skaner zapamiętuje wycenę przed końcem aukcji, a potem porówna ją z ceną sprzedaży.</p></div>`;
+  const lines = [];
+  if (s.sold) lines.push(`<div class="line"><span>Sprzedane z naszą wyceną</span><b>${tc(s.sold)}</b></div>
+    <div class="line"><span>Typowa pomyłka</span><b>${percent(s.error)}</b></div>
+    <div class="line"><span>Trafione w granicach 20%</span><b>${tc(s.close)} z ${tc(s.sold)}</b></div>`);
+  if (s.unsold) lines.push(`<div class="line"><span>Nikt nie kupił, choć minimum było niższe od naszej wyceny</span><b>${tc(s.overpriced)} z ${tc(s.unsold)}</b></div>`);
+  const note = s.sold < 10 ? "Za mało wyników, żeby wyciągać wnioski (potrzeba co najmniej 10 sprzedanych)."
+    : Math.abs(s.bias) < 0.05 ? "Na razie nie widać stałego przechyłu w górę ani w dół."
+    : `Przeciętnie wyceniamy o ${percent(Math.abs(s.bias))} ${s.bias > 0 ? "za wysoko" : "za nisko"}.`;
+  const row = i => {
+    const diff = i.price > 0 ? i.value / i.price - 1 : null;
+    return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a></td>
+      <td>${tc(i.value)}</td><td><b>${tc(i.price)}</b>${i.sold ? "" : "<br><small>bez kupca</small>"}</td>
+      <td>${i.sold && diff !== null ? `<span class="${Math.abs(diff) <= 0.2 ? "good" : "bad"}">${diff > 0.005 ? "+" : diff < -0.005 ? "−" : ""}${percent(Math.abs(diff))}</span>` : "–"}</td></tr>`;
+  };
+  return head + lines.join("") + `<p class="hint">${note}</p>
+    <div class="scroll"><table><tr><th>Postać</th><th>Nasza</th><th>Wynik TC</th><th>Pomyłka</th></tr>${items.slice(0, 30).map(row).join("")}</table></div>
+    <p class="hint">„+” oznacza, że wyceniliśmy wyżej niż zapłacono.</p></div>`;
+}
+
 function marketView() {
   const m = DATA.market;
-  if (!m || !m.bands.length) return empty("Brak danych rynkowych. Skaner nie zdołał pobrać archiwum sprzedaży.");
+  if (!m || !m.bands.length) return accuracyCard() + empty("Brak danych rynkowych. Skaner nie zdołał pobrać archiwum sprzedaży.");
   const band = m.bands.find(b => b.label === ui.band) || m.bands.find(b => b.label.startsWith("800")) || m.bands[0];
   ui.band = band.label;
   const key = ui.strong ? "sword123" : "all";
   const mine = DATA.closed || [];
-  return `<h2>Ceny historyczne</h2>
+  return `${accuracyCard()}<h2>Ceny historyczne</h2>
     <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
       <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>

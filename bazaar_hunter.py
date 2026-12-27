@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from statistics import median
 
 import requests
 
@@ -159,8 +160,10 @@ def evaluate(row, worlds, valuator, weights, online=True):
             notes.append("transfer niepotwierdzony")
         if hours > 24:
             notes.append(f"do końca {hours / 24:.1f} dnia".replace(".", ",") + ", bid może mocno wzrosnąć")
+    prices = [s["price"] for s in v["comps"]]
+    similar = {"n": len(prices), "median": round(median(prices))} if prices else None
     return {
-        **route, **immediate, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
+        **route, **immediate, "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
         "quests": x["quests"], "bid_type": row["bid_type"], "bid": row["bid"],

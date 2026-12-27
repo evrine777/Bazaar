@@ -460,6 +460,10 @@ time{font-weight:600;color:var(--text)}
 
 /* Telefon: pierwsza aukcja bliżej góry ekranu */
 .nobids{font-style:normal;color:var(--warn);white-space:nowrap}
+.similar{border-top:1px solid var(--line);padding-top:8px;margin-bottom:10px;font-size:13px;color:var(--dim);line-height:1.5}
+.similar b{color:var(--text);white-space:nowrap}.similar small{font-size:12px}
+.similar.doubt .why{color:var(--warn);margin-top:4px}
+.accuracy .line{font-size:14px}.accuracy td.who{min-width:96px}.accuracy th,.accuracy td{padding:8px 4px}
 @media(max-width:759px){
   main{padding-top:8px}
   .modeBox{padding:7px 8px;gap:5px;margin-bottom:8px}.modeBox strong{font-size:13px}

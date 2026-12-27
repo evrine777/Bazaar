@@ -69,6 +69,16 @@ def closed(store, watch, now=None):
     return out
 
 
+def accuracy(store):
+    """Nasza wycena sprzed końca obok faktycznego wyniku (sold=False: nikt nie kupił)."""
+    out = []
+    for r in store.accuracy():
+        item = dict(r)
+        item["sold"] = item.pop("bid_type") == "Winning Bid"
+        out.append(item)
+    return out
+
+
 def stats(prices):
     if len(prices) >= 2:
         q1, mid, q3 = quantiles(prices, n=4, method="inclusive")
@@ -112,7 +122,8 @@ def market(valuator, level_from, level_to, today):
                        if s["sword"] >= 123][:40],
             "exiva": exiva.reference(low, fetch=False)})
     return {"archive_until": valuator.last, "transactions": len(valuator.sales),
-            "correction": round(valuator.factor, 3), "bands": bands}
+            "correction": round(valuator.factor, 3),
+            "segment_correction": round(valuator.segment, 3), "bands": bands}
 
 
 def build(store, state, rows, valuator, fresh, now):
@@ -133,6 +144,7 @@ def build(store, state, rows, valuator, fresh, now):
         "score_weights": weights["score_weights"],
         "auctions": [auction(store, r) for r in rows],
         "closed": [item for item in closed(store, watch, now) if item["id"] not in active],
+        "accuracy": accuracy(store),
         "market": None if valuator is None else market(
             valuator, config.LEVEL_FROM, config.LEVEL_TO, now.date()),
     }
