@@ -146,17 +146,23 @@ def evaluate(row, worlds, valuator, weights, online=True):
         moved = valuator.on_world(x, config.TARGET_WORLD, v)
     safe = {**v, **moved} if moved and moved["value"] < v["value"] else v
 
+    missing, unknown = scoring.key_quests(
+        d.get("quest_lines"), (d.get("hidden") or {}).get("quest_lines"), weights["key_quests"])
+    big = ("Soul War", "Primal Ordeal")
+    ranked["free_quests"] = None if set(big) & set(unknown) else len(set(big) & set(missing))
+    # Sekcje sklepu z opisu aukcji; bez nich nie wiadomo, a nie "zero".
+    shop = [n for name, n in (d.get("sections") or {}).items() if "store" in name.lower()]
+    ranked["store"] = sum(shop) if shop else None
+
     def scenario(cost):
         money = scoring.money(safe, row["bid"], cost, ok, weights)
-        points, parts, coverage = scoring.score(ranked, d.get("charm_available"), v,
-                                                money["gap_pct"], ok, weights, hours)
+        points, parts, coverage = scoring.score(ranked, v, money["gap_pct"], ok, weights,
+                                                hours, at_home=row["world"] == config.TARGET_WORLD)
         total = row["bid"] + cost if cost is not None and row["bid"] is not None else None
         return dict(**money, score=points, parts=parts, data_pct=coverage, extra_cost=cost, total_tc=total)
 
     immediate = scenario(route["extra_cost"])
     waiting = scenario(weights["costs"]["transfer"]) if route["transfer_kind"] == "express" else None
-    missing, unknown = scoring.key_quests(
-        d.get("quest_lines"), (d.get("hidden") or {}).get("quest_lines"), weights["key_quests"])
     notes = []
     if v["confidence"]:
         if row["bid_type"] == "Minimum Bid":
@@ -173,7 +179,7 @@ def evaluate(row, worlds, valuator, weights, online=True):
         **route, **immediate, "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
-        "quests": x["quests"], "bid_type": row["bid_type"], "bid": row["bid"],
+        "quests": x["quests"], "free_quests": ranked["free_quests"], "store": ranked["store"], "bid_type": row["bid_type"], "bid": row["bid"],
         "value": v["value"], "value_low": v["low"], "value_high": v["high"],
         "value_target": moved["value"] if moved else None,
         "confidence": v["confidence"] or "brak wyceny", "reason": v["reason"],

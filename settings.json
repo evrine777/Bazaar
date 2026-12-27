@@ -2,8 +2,8 @@
   "_opis": "Kryteria wyszukiwania i budżet. Najwygodniej zmieniać z dashboardu (zakładka Ustawienia).",
   "target_world": "Celesta",
   "level_from": 700,
-  "level_to": 1000,
-  "min_sword": 123,
+  "level_to": 1500,
+  "min_sword": 120,
   "budget_tc": null,
   "watch_ids": []
 }

@@ -122,8 +122,8 @@ class AnalysisTests(unittest.TestCase):
 
     def test_missing_data_lowers_coverage(self):
         points, parts, coverage = scoring.score(
-            {"level": 850}, None, {}, None, None, scoring.load_weights())
-        self.assertEqual((points, list(parts), coverage), (5.0, ["level"], 5))
+            {"level": 850}, {}, None, None, scoring.load_weights())
+        self.assertEqual((points, list(parts), coverage), (7.1, ["level"], 8))
 
 
 class TruncationTests(unittest.TestCase):
@@ -158,11 +158,56 @@ class MoneyTests(unittest.TestCase):
 
     def test_weights_and_time_change_score(self):
         x = {"level": 850, "sword": 130}
-        score = lambda w, hours: scoring.score(x, None, self.V, 50.0, True, w, hours)[0]
+        score = lambda w, hours: scoring.score(x, self.V, 50.0, True, w, hours)[0]
         heavier = json.loads(json.dumps(self.W))
         heavier["score_weights"]["sword"] = 60
         self.assertNotEqual(score(self.W, 1), score(heavier, 1))
         self.assertGreater(score(self.W, 1), score(self.W, 200))
+
+
+class CriteriaTests(unittest.TestCase):
+    W = scoring.load_weights()
+
+    def points(self, part, **x):
+        return scoring.score({"level": 850, **x}, {}, None, x.pop("can", True), self.W,
+                             at_home=x.pop("home", False))[1].get(part)
+
+    def test_sword_124_is_much_better_than_120(self):
+        s = [self.points("sword", sword=v) for v in (115, 120, 124, 130, 140)]
+        self.assertEqual(s, sorted(s))
+        self.assertEqual(s[0], 0)
+        self.assertGreater(s[2], 0.8 * s[3])
+        self.assertEqual(s[3], s[4])
+
+    def test_higher_level_is_never_worse(self):
+        t = self.W["targets"]["level"]
+        values = [scoring.curve(v, t) for v in range(500, 1500, 50)]
+        self.assertEqual(values, sorted(values))
+
+    def test_unfinished_quests_raise_the_score(self):
+        self.assertEqual([self.points("free_quests", free_quests=n) for n in (0, 1, 2)], [0, 4.5, 9])
+        self.assertIsNone(self.points("free_quests", free_quests=None))
+
+    def test_target_world_beats_another_world(self):
+        home = scoring.score({"level": 850}, {}, None, True, self.W, at_home=True)[1]["transfer"]
+        away = scoring.score({"level": 850}, {}, None, True, self.W)[1]["transfer"]
+        self.assertGreater(home, away)
+
+
+class ModelDateTests(unittest.TestCase):
+    def test_estimates_use_the_newest_price_level(self):
+        import datetime as dt
+        import valuation
+        import features
+        start = dt.date(2026, 1, 1)
+        sales = []
+        for i in range(400):
+            s = dict.fromkeys(features.FEATURES, 1)
+            day = start + dt.timedelta(days=i % 200)
+            s.update(level=800, world="A", end=day.isoformat(), price=10000 if i % 200 < 100 else 20000)
+            sales.append(s)
+        estimate = valuation.Model(sales).predict([sales[0]])[0]  # stara postać, dzisiejsze ceny
+        self.assertGreater(estimate, 16000)  # średnia obu modeli, bez dnia byłoby ~14 tys.
 
 
 class ExivaTests(unittest.TestCase):

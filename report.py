@@ -16,7 +16,7 @@ COLUMNS = [("score", "ocena_0_100"), ("data_pct", "dane_%"), ("id", "id"), ("nam
 
 PART_NAMES = {"price_gap": "okazja cenowa", "sword": "sword", "charm": "charm",
               "boss": "boss", "level": "level", "gems": "gemy", "mastery": "mastery",
-              "potential": "potencjał", "transfer": "transfer"}
+              "free_quests": "Soul War i Primal", "quests": "questy", "collections": "outfity, mounty, store", "transfer": "transfer"}
 
 
 def tc(value):

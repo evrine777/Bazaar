@@ -11,7 +11,7 @@ const when = s => s ? new Date(s).toLocaleString("pl-PL", { timeZone:"Europe/War
 const day = s => s ? new Date(s).toLocaleDateString("pl-PL",{timeZone:"Europe/Warsaw"}) : "?";
 const MONTHS = ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"];
 const month = m => `${MONTHS[+m.slice(5) - 1]} ${m.slice(2, 4)}`;
-const PARTS = { price_gap: "Okazja cenowa", sword: "Sword", charm: "Charm", boss: "Boss points", level: "Level", gems: "Gemy", mastery: "Mastery", potential: "Potencjał", transfer: "Transfer" };
+const PARTS = { price_gap: "Okazja cenowa", sword: "Sword", charm: "Charm", boss: "Boss points", free_quests: "Soul War i Primal", level: "Level", transfer: "Celesta / transfer", quests: "Liczba questów", gems: "Gemy", collections: "Outfity, mounty, store", mastery: "Mastery", potential: "Potencjał" };
 const auctionUrl = id => `https://www.tibia.com/charactertrade/?subtopic=currentcharactertrades&page=details&auctionid=${Number(id)}`;
 
 function load_(key, fallback) {
@@ -137,7 +137,8 @@ function matches(a, beforeGroup=false) {
     && (!f.transfer || a.transfer === "TAK") && (beforeGroup || ((!f.below || underMax(a)) && (!f.ending || soon(a)) && (!f.express || canWait(a))))
     && (!f.regular || (a.transfer==="TAK" && ["regular","home"].includes(a.transfer_kind)))
     && (!f.unknown || a.transfer_kind==="unknown")
-    && (!f.preferred || (a.level >= 800 && a.level <= 900))
+    && (!f.preferred || a.level >= 800)
+    && (!f.sword124 || a.sword >= 124)
     && (!f.charms10 || a.charm >= 10000)
     && (!f.quests || ["Primal Ordeal","Soul War"].some(q => questState(a,q)==="Brak na liście"))
     && (!f.name || (a.name+" "+a.world).toLowerCase().includes(f.name.trim().toLowerCase()));
@@ -305,6 +306,14 @@ function verdict(a) {
   return uncertain(a) ? ["check",`Zapas ${coins(room(a))} · niepewny`] : ["yes",`Zapas ${coins(room(a))}`];
 }
 const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
+// To, co podnosi wartość poza liczbami: questy z itemami i brak kosztu transferu.
+function perks(a) {
+  const free = ["Soul War","Primal Ordeal"].filter(q => questState(a,q) === "Brak na liście");
+  const out = [];
+  if (free.length) out.push(free.map(q => q.replace(" Ordeal","")).join(" i ") + " do zrobienia");
+  if (a.world === DATA.criteria?.target_world) out.push("Już na " + (a.world === "Celesta" ? "Celeście" : esc(a.world)));
+  return out.length ? `<div class="perks">${out.map(x => `<span>${x}</span>`).join("")}</div>` : "";
+}
 function flags(a) {
   const out = [];
   if (a.value == null && a.reason) out.push(esc(a.reason));
@@ -804,6 +813,7 @@ function card(a) {
     ${uncertain(a) ? `<p class="doubtLine">Podobne postacie sprzedawały się typowo za ${coins(a.similar.median)}. Nasza wycena może być zawyżona.</p>` : ""}
     ${worth(a)}
     ${mainStats(a)}
+      ${perks(a)}
     ${costLine(a)}
     ${portals(a)}
     ${flags(a)}
@@ -879,7 +889,7 @@ function ranking() {
     </div>
     <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i sortowanie${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>
       <label class="sortField">Kolejność<select aria-label="Sortowanie" data-sort>${options}</select></label>
-      <div class="quick">${toggle("preferred","800–900 lvl")}${toggle("charms10","10k+ charm")}${toggle("regular","Bez Expressu")}</div>
+      <div class="quick">${toggle("preferred","800+ lvl")}${toggle("sword124","Sword 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW lub Primal do zrobienia")}${toggle("regular","Bez Expressu")}</div>
       ${prices?"":priceMode()}
       ${filterForm()}</details>
     ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
@@ -940,7 +950,7 @@ function detail(id) {
   if (!a) return empty(`Tej aukcji nie ma wśród trwających. <a href="#ranking">Wróć do rankingu</a>`);
   const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
   const weights = DATA.score_weights, sum = Object.values(weights).filter(v => typeof v === "number").reduce((x, y) => x + y, 0);
-  const score = Object.entries(PARTS).map(([key, label]) => {
+  const score = Object.entries(PARTS).filter(([key]) => key in weights).map(([key, label]) => {
     const got = a.parts[key], max = 100 * weights[key] / sum;
     return `<div class="wf"><span>${label}</span><div class="track"><div class="bar" style="left:0;width:${got === undefined ? 0 : 100 * got / max}%;background:var(--blue)"></div></div>
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
@@ -955,6 +965,7 @@ function detail(id) {
       ${decision(a)}
       ${worth(a)}
       ${mainStats(a)}
+      ${perks(a)}
       ${costLine(a)}
       ${flags(a)}
       <p class="hint">${a.bid_type==="Current Bid"?"Ostatni odczyt bidu":"Minimum ofertowe bez zarejestrowanego bidu"} · ${when(a.source_at)}. Cena może wzrosnąć.</p>
@@ -970,7 +981,10 @@ function detail(id) {
       ${stat("Sword", esc(a.sword ?? "?"))}${stat("Magic / shielding", `${esc(a.magic ?? "?")} / ${esc(a.shielding ?? "?")}`)}
       ${stat("Charm points", tc(a.charm))}${stat("Boss points", tc(a.boss))}
       ${stat("Gemy (greater)", `${esc(a.gems ?? "?")} (${esc(a.greater_gems ?? "?")})`)}${stat("Mastery / proficiencies", `${esc(a.mastery ?? "?")} / ${esc(a.proficiencies ?? "?")}`)}
-      ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}</div>
+      ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}
+      ${stat("Soul War", questState(a,"Soul War"))}${stat("Primal Ordeal", questState(a,"Primal Ordeal"))}
+      ${stat("Rzeczy ze store", a.store == null ? "?" : tc(a.store))}</div>
+      ${a.free_quests === 2 ? `<p class="hint">Knighty 700+ ze swordem 120+, które miały oba te questy do zrobienia, sprzedawały się średnio ok. 6% drożej, niż wynikało z pozostałych cech (przedział 1–11%). Tej premii nie doliczam do wyceny ani limitu.</p>` : ""}
       ${list("Brak na liście ukończonych", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
       ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}`)}
     ${characterData(a)}
@@ -1122,7 +1136,7 @@ function scannerSettings() {
   return {
     _opis: "Kryteria wyszukiwania i budżet. Najwygodniej zmieniać z dashboardu (zakładka Ustawienia).",
     target_world: String(c.target_world || "Celesta").trim(),
-    level_from: int(c.level_from, 700), level_to: int(c.level_to, 1000), min_sword: int(c.min_sword, 0),
+    level_from: int(c.level_from, 700), level_to: int(c.level_to, 1500), min_sword: int(c.min_sword, 0),
     budget_tc: null, watch_ids: [],
   };
 }
@@ -1152,7 +1166,7 @@ function settings() {
       <details style="margin-top:10px"><summary class="small">Pokaż treść</summary><textarea rows="11" readonly>${esc(json)}</textarea></details>`}</div>
     <div class="card"><h3>Koszty i wagi oceny</h3>
       <div class="line"><span class="dim">Transfer / express</span><b>${tc(DATA.costs.transfer)} / ${tc(DATA.costs.express_transfer)} TC</b></div>
-      ${Object.entries(PARTS).map(([k, label]) => `<div class="line"><span class="dim">${label}</span><b>${esc(DATA.score_weights[k])}</b></div>`).join("")}
+      ${Object.entries(PARTS).filter(([k]) => k in DATA.score_weights).map(([k, label]) => `<div class="line"><span class="dim">${label}</span><b>${esc(DATA.score_weights[k])}</b></div>`).join("")}
       ${edit("weights.json") ? `<p style="margin-top:10px"><a href="${esc(edit("weights.json"))}" target="_blank" rel="noopener">Zmień wagi w weights.json</a></p>` : ""}</div>`;
 }
 

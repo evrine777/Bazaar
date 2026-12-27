@@ -1,6 +1,11 @@
 """Wycena na podstawie cen transakcyjnych.
 
 Model: gradient boosting na log(cena) + korekta na bieżący rynek (ostatnie 30 dni).
+Liczą się dwa modele i ich średnia geometryczna: pierwszy zna tylko cechy postaci,
+drugi także dzień sprzedaży i wycenia na najnowszy dzień archiwum. W teście
+27.12.2026 (4 miesiące, n=698, lvl 700+ i sword 120+) typowy błąd: pierwszy 12,1%,
+drugi 11,9%, średnia 11,6%. Questy, store, gemy po modach i broń nie poprawiały
+trafności, więc ich w cenie nie ma.
 Widełki i wiarygodność pochodzą z testu wstecznego: model uczony tylko na starszych
 sprzedażach zgaduje nowsze, a rozrzut jego pomyłek daje widełki.
 Gdy brakuje danych lub porównań, wyceny nie ma.
@@ -44,19 +49,26 @@ def shift(day, days):
 class Model:
     def __init__(self, sales):
         self.worlds = {w: i for i, w in enumerate(sorted({s["world"] for s in sales}))}
-        self.gbm = HistGradientBoostingRegressor(
-            loss="absolute_error", max_iter=700, learning_rate=0.04, max_leaf_nodes=31,
-            categorical_features=[len(FEATURES)], random_state=0)
+        days = [dt.date.fromisoformat(s["end"]).toordinal() for s in sales]
+        self.latest = max(days)
         train = self.matrix(sales)
         train[:, np.isnan(train).all(axis=0)] = 0  # kolumna bez żadnych danych
-        self.gbm.fit(train, np.log([s["price"] for s in sales]))
+        target = np.log([s["price"] for s in sales])
+        self.gbm, self.dated = [HistGradientBoostingRegressor(
+            loss="absolute_error", max_iter=700, learning_rate=0.04, max_leaf_nodes=31,
+            categorical_features=[len(FEATURES)], random_state=0) for _ in range(2)]
+        self.gbm.fit(train, target)
+        self.dated.fit(np.column_stack([train, days]), target)
 
     def matrix(self, items):
         return np.array([[np.nan if x[k] is None else x[k] for k in FEATURES]
                          + [self.worlds.get(x["world"], np.nan)] for x in items], float)
 
     def predict(self, items):
-        return np.exp(self.gbm.predict(self.matrix(items)))
+        rows = self.matrix(items)
+        today = np.full(len(items), self.latest)
+        return np.exp((self.gbm.predict(rows)
+                       + self.dated.predict(np.column_stack([rows, today]))) / 2)
 
 
 def fit_corrected(sales, cut):

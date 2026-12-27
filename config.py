@@ -25,8 +25,8 @@ WATCH_IDS = [int(i) for i in _SETTINGS.get("watch_ids", [])]
 # --- filtr po stronie tibia.com (mniej zapytań). Celowo szerszy niż preferencje. ---
 VOCATION_FILTER = 3          # 3 = Knight (obejmuje Elite Knight)
 LEVEL_FROM = int(_SETTINGS.get("level_from", 700))
-LEVEL_TO = int(_SETTINGS.get("level_to", 1000))
-MIN_SWORD = int(_SETTINGS.get("min_sword", 123))   # 0 = bez filtra po sword
+LEVEL_TO = int(_SETTINGS.get("level_to", 1500))
+MIN_SWORD = int(_SETTINGS.get("min_sword", 120))   # 0 = bez filtra po sword
 
 # Preferencje, wagi oceny i koszty są w weights.json
 

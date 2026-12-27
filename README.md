@@ -74,6 +74,11 @@ Po aktualizacji z etapu 1 zostaw plik `bazaar.db`; szczegóły trwających aukcj
 
 Wagi zmieniają tylko ocenę 0-100. Nie zmieniają szacunku w TC.
 
+Ocena premiuje: sword od 120 (od 124 dużo wyżej), level od 700 (im wyższy tym lepiej, 800+
+najbardziej), charm 10 000+, boss points od 5 000, Soul War i Primal Ordeal do zrobienia,
+liczbę questów, gemy, mastery, outfity, mounty, rzeczy ze store (gdy opis aukcji je podaje)
+i postacie, które już są na Celeście. Progi i wagi są w `weights.json`.
+
 ## Transakcje i oferty
 - **Transakcje** (podstawa wyceny): zakończone, nieanulowane aukcje z licytacją, cena Winning Bid.
 - **Oferty** (tylko informacja): minimum aukcji, których nikt nie kupił, oraz bidy trwających aukcji.
@@ -81,6 +86,9 @@ Wagi zmieniają tylko ocenę 0-100. Nie zmieniają szacunku w TC.
 
 ## Jak powstaje wycena
 Gradient boosting na sprzedanych Knightach od level 300, z korektą na ceny z ostatnich 30 dni.
+Wynik to średnia dwóch modeli: jeden zna tylko cechy postaci, drugi także dzień sprzedaży
+(test z 27.12.2026, lvl 700+ i sword 120+, n=698: typowy błąd 12,1% i 11,9% osobno, 11,6% razem).
+Questy, store, gemy po modach i broń nie zmniejszały błędu, więc w cenie ich nie ma.
 Dla levelu 700-1100 i sword 115+ dochodzi druga korekta z dwóch ostatnich testów wstecznych
 (sprawdzenie 26.12.2026, n=579: typowy błąd 13,5% → 12,0%, zawyżenia o ponad 20% z 26% do 18%).
 

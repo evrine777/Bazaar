@@ -70,10 +70,12 @@ class TransferTests(unittest.TestCase):
             <tr><th scope="row">Level</th><td>820</td></tr>
             <tr><th scope="row">Regular world transfer</th><td>{READY}</td></tr></table>
             <div class="rounded-top">Completed quest lines (2)</div>
-            <div><span class="entity-chip">Soul War</span></div></main>"""
+            <div><span class="entity-chip">Soul War</span></div>
+            <div class="rounded-top">Store items (7)</div><div></div></main>"""
         fields = auction_details.parse(src,row)
         self.assertEqual(fields["world_transfer"],READY)
         self.assertNotIn("quest_lines",fields)
+        self.assertEqual(fields["sections"]["Store items"], 7)
         for change in (dict(auction_id=5),dict(world="Bona"),dict(name="Other"),dict(level=901)):
             with self.assertRaises(ParseError):
                 auction_details.parse(src,{**row,**change})

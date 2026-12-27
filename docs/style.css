@@ -157,6 +157,8 @@ time.warn{color:var(--warn)}
 .portals .exiva{--label:#8ac5ff}.portals .exevo{--label:#c6a9fb}
 .flags{margin-top:6px;color:var(--warn);font-size:13px}
 .flags::first-letter{text-transform:uppercase}
+.perks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.perks span{padding:4px 10px;border-radius:8px;background:rgba(87,216,162,.14);color:var(--good);font-size:13px;font-weight:600}
 .actions{display:flex;gap:9px;margin-top:auto;padding-top:12px}
 .actions>*{flex:1;min-width:0;text-align:center}
 .listing .actions button:not(.on),.heroDetail .actions button:not(.on){background:transparent}

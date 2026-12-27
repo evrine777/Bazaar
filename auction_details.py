@@ -11,7 +11,7 @@ from parser import ParseError
 from transfer import parse_window
 
 BASE = "https://tibia-wiki.com"
-VERSION = 1
+VERSION = 2
 
 
 def text(node):
@@ -52,11 +52,13 @@ def parse(html, row):
     if cp:
         free, spent = (int(z.replace(",", "")) for z in cp.groups())
         out.update(charm_spent=spent, charm_available=free, charm_total=spent + free)
+    sections = {}
     for head in heads:
         match = re.fullmatch(r"(.+?) \(([\d,]+)\)", text(head))
         if not match:
             continue
         name, n = match[1].casefold(), int(match[2].replace(",", ""))
+        sections[match[1]] = n
         part = head.find_next_sibling("div")
         if not part:
             continue
@@ -95,6 +97,8 @@ def parse(html, row):
                                         mastery=cells[3].casefold()=="yes"))
             if len(weapons) == n:
                 out["proficiencies"] = weapons
+    if sections:
+        out["sections"] = sections
     return out
 
 

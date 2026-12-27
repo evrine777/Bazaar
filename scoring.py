@@ -63,7 +63,17 @@ def time_factor(hours, rule):
     return 1 - (1 - rule["min_factor"]) * clip((hours - rule["full_until_hours"]) / span)
 
 
-def score(x, free_charm, valuation, gap_pct, can_transfer, w, hours=0):
+def curve(value, points):
+    """Punkty [wartość, ocena 0-1] łączone liniowo; poza zakresem stały koniec."""
+    if value <= points[0][0]:
+        return points[0][1]
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        if value <= x1:
+            return y0 + (y1 - y0) * (value - x0) / (x1 - x0)
+    return points[-1][1]
+
+
+def score(x, valuation, gap_pct, can_transfer, w, hours=0, at_home=False):
     """(punkty 0-100, składowe w punktach, % wag z danymi)."""
     t = w["targets"]
     parts = {}
@@ -71,23 +81,25 @@ def score(x, free_charm, valuation, gap_pct, can_transfer, w, hours=0):
         raw = (gap_pct / 100 - t["gap_zero"]) / (t["gap_full"] - t["gap_zero"])
         parts["price_gap"] = (clip(raw) * w["confidence_factor"][valuation["confidence"]]
                               * time_factor(hours, w["time_discount"]))
-    if x.get("sword") is not None:
-        parts["sword"] = (x["sword"] - t["sword_zero"]) / (t["sword_full"] - t["sword_zero"])
-    if x.get("charm") is not None:
-        parts["charm"] = x["charm"] / t["charm_full"]
-    if x.get("boss") is not None:
-        parts["boss"] = x["boss"] / t["boss_full"]
-    low, high = t["level"]
-    parts["level"] = 1 - max(low - x["level"], x["level"] - high, 0) / 150
+    for key in ("level", "sword", "charm", "boss"):
+        if x.get(key) is not None:
+            parts[key] = curve(x[key], t[key])
+    if x.get("free_quests") is not None:  # ile z Soul War i Primal Ordeal czeka na zrobienie
+        parts["free_quests"] = x["free_quests"] / 2
+    if x.get("quests") is not None:
+        parts["quests"] = x["quests"] / t["quests_full"]
     if x.get("greater_gems") is not None:
         parts["gems"] = x["greater_gems"] / t["greater_gems_full"]
     if x.get("mastery") is not None:
         parts["mastery"] = x["mastery"] / t["mastery_full"]
-    if x.get("quests") is not None and free_charm is not None:
-        parts["potential"] = (0.6 * clip(1 - x["quests"] / t["quests_full"])
-                              + 0.4 * clip(free_charm / t["free_charm_full"]))
-    if can_transfer is not None:
-        parts["transfer"] = float(can_transfer)
+    shelf = [clip(x[key] / t[key + "_full"]) for key in ("outfits", "mounts", "store")
+             if x.get(key) is not None]
+    if shelf:
+        parts["collections"] = sum(shelf) / len(shelf)
+    if at_home:
+        parts["transfer"] = 1.0
+    elif can_transfer is not None:
+        parts["transfer"] = t["other_world"] if can_transfer else 0.0
 
     weights = w["score_weights"]
     total = sum(weights.values())
