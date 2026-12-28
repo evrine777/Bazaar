@@ -3,7 +3,7 @@ const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path"),asse
 const app=fs.readFileSync(path.join(__dirname,"../docs/app.js"),"utf8");
 const feature=app.slice(app.indexOf("async function captureExevo("),app.indexOf("let pendingExevo"));
 const origin="https://www.exevopan.com/";
-const target="https://example.test/dashboard/";
+const target="https://evrine777.github.io/Bazaar/";
 const visible=()=>[{}];
 function card(id,lines,shown=true){
   // Simulate real Exevo DOM: a price row/label and a separate coin value.
@@ -54,7 +54,7 @@ async function scenario(pages,opts={}){
     [card(3,"Estimated price: 18 777"),card(4,"Estimated price:\n22.100 TC"),card(5,"Estimated price:\n12.5k")]
   ]);
   assert.deepEqual(good.data.entries,[[1,29015],[3,18777],[4,22100]]);
-  assert.equal(good.data.pages,2);assert.equal(good.clicks,1);assert.equal(good.data.partial,false);
+  assert.equal(good.data.v,3);assert.equal(good.data.pages,2);assert.equal(good.clicks,1);assert.equal(good.data.partial,false);
   assert.equal(good.removed,1);
   const bad=await scenario([[card(2,"Estimated price:\nexclusive for Exevo Pro")]]);
   assert.deepEqual(bad.data.entries,[]);assert.equal(bad.data.locked,1);assert.equal(bad.data.seen,1);assert.equal(bad.alerts.length,0);
@@ -70,6 +70,14 @@ async function scenario(pages,opts={}){
   const rewind=await scenario([[card(1,"Estimated price: 13,727")],[card(2,"Estimated price: 15,000")]],{start:1});
   assert.deepEqual(rewind.data.entries,[[1,13727],[2,15000]]);
   assert.equal(rewind.clicks,2);
+  const long=await scenario(Array.from({length:12},(_,i)=>[card(i+1,"Estimated price: 13,727")]));
+  assert.equal(long.data.pages,12);
+  assert.equal(long.data.entries.length,12);
+  assert.equal(long.data.partial,false);
+  const capped=await scenario(Array.from({length:31},(_,i)=>[card(i+1,"Estimated price: 13,727")]));
+  assert.equal(capped.data.pages,30);
+  assert.equal(capped.data.partial,true);
+  console.log("Pass: 12 pages, 30-page cap, GitHub Pages destination");
   console.log("Pass: delayed prices, restart from first page");
   console.log("Pass: Safari price-row extraction, 2-page capture, currency labels, hidden/missing prices, invested/bid exclusion, zero-result diagnostics, ID conflict, domain guard, private fragment");
 })().catch(err=>{console.error(err);process.exitCode=1;});

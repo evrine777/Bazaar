@@ -129,6 +129,12 @@ assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify(v
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify(v2))).seen,22);
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v2,locked:23}))),null);
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v2,seen:1,entries:payload.entries}))),null);
+const v3={...payload,v:3,pages:12,seen:120,locked:2};
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify(v3))).pages,12);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify(v3))).seen,120);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,pages:30}))).pages,30);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,pages:31}))),null);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,v:2}))),null);
 const synced=syncEntries(decoded,[listing],{});
 assert.equal(synced.matched,1);
 assert.equal(synced.saved,1);
