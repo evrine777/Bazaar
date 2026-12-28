@@ -574,27 +574,69 @@ async function captureExevo(target) {
     return out;
   }
   function pageKey(c=cards()){return [...c.keys()].sort((a,b)=>a-b).join(",");}
-  function button(pattern){
-    return [...document.querySelectorAll("button[aria-label]")].find(b=>pattern.test(b.getAttribute("aria-label")||"")&&visible(b));
-  }
+  // The actual Exevo paginator controls character-grid and has four arrows.
+  const scope=()=>document.querySelector?.('#grid-header [aria-controls="character-grid"]')||
+    document.querySelector?.('[aria-controls="character-grid"]')||null;
   const enabled=b=>b&&!b.disabled&&b.getAttribute("aria-disabled")!=="true";
   const scroll=(el,block)=>el?.scrollIntoView?.({block,inline:"nearest",behavior:"auto"});
-  function expected(){
-    const header=document.getElementById("grid-header");
-    const m=norm(header?.innerText).match(/(\d+)\s*[-–]\s*(\d+)\s*(?:of|z)\s*(\d+)/i);
-    return m&&+m[2]>=+m[1]?+m[2]-+m[1]+1:null;
+  const fold=s=>norm(s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+  const labels={
+    first:/^(?:(?:go to )?first(?: page)?|(?:idz do |przejdz do )?pierwszej strony|pierwsza strona|ir para a primeira pagina|ir a la primera pagina)$/,
+    next:/^(?:(?:go to )?next(?: page)?|(?:idz do |przejdz do )?(?:kolejnej|nastepnej) strony|(?:kolejna|nastepna) strona|ir para a proxima pagina|ir a la pagina siguiente)$/
+  };
+  function button(kind){
+    const box=scope();
+    const found=box?[...box.querySelectorAll('button,a[href],[role="button"]')]:
+      [...document.querySelectorAll('button[aria-label],button[title],a[aria-label],[role="button"][aria-label]')];
+    const controls=found.filter(visible);
+    const matches=controls.filter(b=>[b.getAttribute("aria-label"),b.getAttribute("title"),b.textContent].some(v=>labels[kind].test(fold(v))));
+    // Prefer the actual enabled control over a duplicate disabled copy.
+    if(matches.length) return matches.find(enabled)||matches[0];
+    // The verified four-arrow group: first, previous, next, last. Only use
+    // positions inside the paginator explicitly linked to this auction grid.
+    if(box&&controls.length===4) return controls[kind==="first"?0:2];
+    return null;
   }
-  let pages=0,partial=false;
-  async function waitPage(previous=""){
+  function range(){
+    const header=scope()||document.getElementById("grid-header");
+    const m=norm(header?.innerText).match(/(\d[\d,.]*)\s*[-–—]\s*(\d[\d,.]*)\s*(?:of|z|de)\s*(\d[\d,.]*)/i);
+    if(!m) return null;
+    const [start,end,total]=m.slice(1).map(x=>Number(x.replace(/[,.]/g,"")));
+    return start>0&&end>=start&&total>=end?{start,end,total}:null;
+  }
+  function expected(){const r=range();return r?r.end-r.start+1:null;}
+  let pages=0,partial=false,stop="";
+  async function waitPage(previous=null,wanted=null){
     let last="",stable=0;
-    for(let i=0;i<24;i++){
+    for(let i=0;i<60;i++){
       await sleep(500);
-      const key=pageKey();
-      if(!key||key===previous||visited.has(key)) continue;
+      const c=cards(),key=pageKey(c),r=range();
+      if(!key||key===previous?.key||visited.has(key)) continue;
+      if(wanted!==null&&r&&r.start!==wanted) continue;
+      if(wanted!==null&&previous?.r&&!r) continue;
+      if(previous?.ids&&!([...c.keys()].some(id=>!previous.ids.has(id)))) continue;
       stable=key===last?stable+1:0;last=key;
       if(stable>=2) return key;
     }
-    return last||null;
+    return null;
+  }
+  async function navigation(kind){
+    for(let i=0;i<12;i++){
+      let b=button(kind);
+      if(enabled(b)){
+        scroll(b,"center");
+        await sleep(250);
+        // A React re-render after scrolling can replace the button.
+        b=button(kind);
+        if(enabled(b)) return b;
+      }
+      await sleep(350);
+    }
+    return button(kind);
+  }
+  function snapshot(ids){
+    const c=cards();
+    return {key:pageKey(c),r:range(),ids:new Set([...(ids||[]),...c.keys()])};
   }
   async function revealPrice(id,card){
     let q=estimate(card);
@@ -636,9 +678,9 @@ async function captureExevo(target) {
       const current=cards();
       const todo=[...current].filter(([id])=>!pageSeen.has(id));
       for(const [id,card] of todo){
-        if(!seen.has(id)&&seen.size>=200){partial=true;return;}
+        if(!seen.has(id)&&seen.size>=200){partial=true;stop="limit";return pageSeen;}
         seen.add(id);pageSeen.add(id);
-        status.textContent="Bazaar Hunter v3: strona "+pages+" · aukcja "+pageSeen.size+(planned?"/"+planned:"")+" · ceny "+output.size+". Nie zamykaj Safari.";
+        status.textContent="Bazaar Hunter v3.1: strona "+pages+" · aukcja "+pageSeen.size+(planned?"/"+planned:"")+" · ceny "+output.size+". Nie zamykaj Safari.";
         const q=await revealPrice(id,card);
         record(id,q);
         if(q.tc||q.state==="locked") done.add(id);else failed.add(id);
@@ -657,46 +699,59 @@ async function captureExevo(target) {
     for(const id of failed){
       const card=cards().get(id);
       if(!card||done.has(id)) continue;
-      status.textContent="Bazaar Hunter v3: ponawiam nieodczytane ceny · strona "+pages+" · ceny "+output.size;
+      status.textContent="Bazaar Hunter v3.1: ponawiam nieodczytane ceny · strona "+pages+" · ceny "+output.size;
       const q=await revealPrice(id,card);
       record(id,q);
       if(q.tc||q.state==="locked") done.add(id);
     }
     if(planned&&pageSeen.size<planned) partial=true;
+    return pageSeen;
   }
   try{
-    status.textContent="Bazaar Hunter v3: czekam na listę aukcji…";
+    status.textContent="Bazaar Hunter v3.1: czekam na listę aukcji…";
     let key=await waitPage();
     if(!key){alert("Brak kart aukcji. Poczekaj na załadowanie listy i spróbuj ponownie.");return;}
-    const first=button(/^(Go to first page|First page|Przejdź do pierwszej strony|Pierwsza strona)$/i);
-    if(enabled(first)){
-      first.click();
-      const k=await waitPage(key);
-      if(k) key=k;else partial=true;
-    }else if(Number(new URL(location.href).searchParams.get("currentPage")||1)>1&&!first){partial=true;}
+    const start=range();
+    if((start&&start.start>1)||(!start&&enabled(button("first")))){
+      const first=await navigation("first");
+      if(enabled(first)){
+        const before=snapshot();
+        first.click();
+        const k=await waitPage(before,1);
+        if(k) key=k;else {partial=true;stop="first";}
+      }else {partial=true;stop="first";}
+    }else if(!start&&Number(new URL(location.href).searchParams.get("currentPage")||1)>1){
+      partial=true;stop="first";
+    }
     while(pages<30){
-      if(!key||visited.has(key)){partial=true;break;}
+      if(!key||visited.has(key)){partial=true;stop="repeat";break;}
       visited.add(key);pages++;
-      await scanPage();
-      const next=button(/^(Go to next page|Next page|Przejdź do następnej strony|Następna strona)$/i);
-      if(!next){partial=true;break;}
-      if(!enabled(next)) break;
-      if(pages>=30||seen.size>=200){partial=true;break;}
-      // Return to the ordinary pagination control, then advance once.
-      scroll(next,"center");await sleep(800);
-      const previous=pageKey()||key;
+      const scanned=await scanPage();
+      const r=range();
+      if(r&&r.end>=r.total) break;
+      if(pages>=30||seen.size>=200){partial=true;stop="limit";break;}
+      const next=await navigation("next");
+      if(!next){partial=true;stop="missing";break;}
+      if(!enabled(next)){
+        // A disabled arrow is normal only when the range confirms the last
+        // page, or the real paginator has no range to read.
+        if(r&&r.end<r.total){partial=true;stop="disabled";}
+        break;
+      }
+      const before=snapshot(scanned),wanted=before.r?before.r.end+1:null;
+      status.textContent="Bazaar Hunter v3.1: przechodzę do strony "+(pages+1)+"…";
       next.click();
-      const changed=await waitPage(previous);
-      if(!changed){partial=true;break;}
+      const changed=await waitPage(before,wanted);
+      if(!changed){partial=true;stop="timeout";break;}
       key=changed;
     }
     for(const id of conflict) output.delete(id);
     const entries=[...output.entries()].slice(0,200);
     const dest=new URL(target);
-    dest.hash="ep-sync="+encodeURIComponent(JSON.stringify({v:3,t:Date.now(),pages,partial,seen:seen.size,locked:locked.size,entries}));
+    dest.hash="ep-sync="+encodeURIComponent(JSON.stringify({v:3,t:Date.now(),pages,partial,seen:seen.size,locked:locked.size,stop,entries}));
     location.assign(dest.href);
   }catch{
-    alert("Synchronizacja v3 nie powiodła się. Sprawdź, czy lista i ceny są widoczne.");
+    alert("Synchronizacja v3.1 nie powiodła się. Sprawdź, czy lista i ceny są widoczne.");
   }finally{status.remove();}
 }
 
@@ -725,7 +780,7 @@ function decodeExevoFragment(hash,now=Date.now()) {
       if(!Number.isSafeInteger(id)||id<1||id>=1e12||!priceNumber(tc)||tc>999999999||values.has(id)) return null;
       values.set(id,tc);
     }
-    return {t:o.t,pages:o.pages,partial:o.partial,seen:o.v>=2?o.seen:values.size,locked:o.v>=2?o.locked:0,values};
+    return {t:o.t,pages:o.pages,partial:o.partial,seen:o.v>=2?o.seen:values.size,locked:o.v>=2?o.locked:0,stop:["first","repeat","limit","missing","disabled","timeout"].includes(o.stop)?o.stop:"",values};
   }catch{return null;}
 }
 function takeExevoFragment(){
@@ -756,7 +811,8 @@ function finishExevo(){
   pendingExevo=null;
   const {next,matched,saved}=syncEntries(p,baseRows(),imported);
   const missing=Math.max(0,p.seen-p.values.size);
-  const report=`Strony: ${p.pages} · aukcje: ${p.seen} · odczytane ceny: ${p.values.size} · dopasowane: ${matched}.${missing?" Brakujące ceny: "+missing+(p.locked?" (PRO zablokowane: "+p.locked+")":"")+".":""}`;
+  const reasonStop={first:"Nie udało się wrócić na pierwszą stronę.",repeat:"Lista powtórzyła tę samą stronę.",limit:"Osiągnięto limit importu.",missing:"Nie znaleziono strzałki następnej strony.",disabled:"Strzałka była nieaktywna przed końcem listy.",timeout:"Następna strona nie załadowała się w 30 sekund."}[p.stop]||"";
+  const report=`Strony: ${p.pages} · aukcje: ${p.seen} · odczytane ceny: ${p.values.size} · dopasowane: ${matched}.${missing?" Brakujące ceny: "+missing+(p.locked?" (PRO zablokowane: "+p.locked+")":"")+".":""}`+(reasonStop?" "+reasonStop:"");
   if(!matched){
     const reason=p.values.size?"Ceny znalezione, ale nie pasują do aktualnych aukcji w panelu. Otwórz listę Exevo z filtrami panelu.":p.locked===p.seen?"Exevo pokazało tylko ceny zablokowane dla PRO. Zaloguj się i sprawdź, czy widzisz kwoty.":"Nie odczytano liczb przy Estimated price. Jeśli widzisz kwoty, wyślij komunikat do sprawdzenia.";
     syncFeedback={error:true,text:report+" "+reason+(p.partial?" Odczyt częściowy.":"")};return true;
@@ -776,10 +832,10 @@ function exevoSetup(){
     <div class="row between"><b>Exevo Pan PRO</b><span class="epCount">${available} / ${rows.length} wycen</span></div>
     ${syncFeedback?`<p role="status" class="epResult ${syncFeedback.error?"warn":"good"}">${esc(syncFeedback.text)}</p>`:""}
     <a class="btn primary" href="${esc(exevoListPage(1))}" ${outside}>Otwórz listę Exevo PRO</a>
-    <details class="fold epSetup"><summary>Zakładka synchronizacji · wersja 3</summary>
-      <p>Zaktualizuj kod do wersji 3. Uruchom zakładkę raz na całej liście: sama przewinie karty, poczeka na ceny, przejdzie strony (maks. 30 stron / 200 aukcji) i wróci do panelu.</p>
-      <button data-ep-copy>Skopiuj kod zakładki</button>
-      <p id="ep-copy-status" role="status"></p>
+    <button data-ep-copy>Skopiuj kod zakładki v3.1</button>
+    <p id="ep-copy-status" role="status"></p>
+    <details class="fold epSetup"><summary>Zakładka synchronizacji · wersja 3.1</summary>
+      <p>Zaktualizuj kod do wersji 3.1. Uruchom zakładkę raz na całej liście: sama przewinie karty, poczeka na ceny, przejdzie strony (maks. 30 stron / 200 aukcji) i wróci do panelu.</p>
       <ol><li>Jeśli nie masz zakładki, dodaj tę stronę do zakładek Safari z nazwą „Sync Exevo”.</li><li>Edytuj dodaną zakładkę i podmień całe pole adresu na skopiowany kod.</li><li>Otwórz listę Exevo PRO powyżej, zaloguj się i wybierz język angielski.</li><li>Na liście uruchom „Sync Exevo” tylko raz. Nie musisz otwierać poszczególnych aukcji. Poczekaj w aktywnym Safari, aż panel otworzy się sam.</li></ol>
       <details><summary>Pokaż kod (ręczne kopiowanie)</summary><textarea data-ep-code readonly rows="3">${esc(bookmarkCode())}</textarea></details>
       <p>Używaj tego samego Safari do wycen i dashboardu. Zapis cen jest lokalny. Synchronizacja działa po uruchomieniu zakładki, bez pracy w tle.</p>
@@ -1378,12 +1434,13 @@ view.addEventListener("click", e => {
   const d = b.dataset;
   if ("epCopy" in d) {
     const field=$("[data-ep-code]"), message=$("#ep-copy-status");
+    const manual=()=>{
+      for(let el=field.closest("details");el;el=el.parentElement?.closest("details")) el.open=true;
+      field.focus();field.select();message.textContent="Zaznaczyłem kod. Skopiuj go ręcznie.";
+    };
     if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(bookmarkCode()).then(()=>{message.textContent="Kod skopiowany. Wklej go w pole adresu zakładki Safari.";},
-        ()=>{field.closest("details").open=true;field.focus();field.select();message.textContent="Zaznaczyłem kod. Skopiuj go ręcznie.";});
-    }else{
-      field.closest("details").open=true;field.focus();field.select();message.textContent="Zaznaczyłem kod. Skopiuj go ręcznie.";
-    }
+      navigator.clipboard.writeText(bookmarkCode()).then(()=>{message.textContent="Kod skopiowany. Wklej go w pole adresu zakładki Safari.";},manual);
+    }else manual();
     return;
   }
   if (d.layout) {

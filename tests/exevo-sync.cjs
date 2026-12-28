@@ -17,16 +17,38 @@ function card(id,lines,shown=true){
   };
 }
 async function scenario(pages,opts={}){
-  let page=opts.start||0,redirect="",clicks=0,removed=0,ticks=0;
+  let page=opts.start||0,redirect="",clicks=0,removed=0,ticks=0,epoch=0,oldPage=-1,switchAt=0;
   let alerts=[];
-  const nav={getClientRects:()=>[{}],getAttribute:()=> "Go to next page",
-    get disabled(){return page===pages.length-1;},click(){clicks++;page++;}};
-  const first={getClientRects:()=>[{}],getAttribute:()=> "Go to first page",get disabled(){return page===0;},click(){clicks++;page=0;}};
+  const names=opts.polish?["Idź do pierwszej strony","Idź do poprzedniej strony","Idź do kolejnej strony","Idź do ostatniej strony"]:["Go to first page","Go to previous page","Go to next page","Go to last page"];
+  const count=p=>pages[p].filter(c=>c.getClientRects().length).length;
+  const total=pages.reduce((n,_,i)=>n+count(i),0);
+  const control=i=>{
+    const renderedEpoch=epoch;
+    return {getClientRects:visible,getAttribute:k=>k==="aria-label"&&!opts.noLabels?names[i]:null,
+      get disabled(){return i<2?page===0:page===pages.length-1||!!opts.disabled;},
+      scrollIntoView(){if(opts.rerender) epoch++;},
+      click(){
+        if(opts.rerender&&renderedEpoch!==epoch)return;
+        if(this.disabled)return;
+        clicks++;oldPage=page;
+        if(!opts.stall) page=[0,Math.max(0,page-1),page+1,pages.length-1][i];
+        switchAt=ticks+(opts.transient?5:0);
+      }};
+  };
+  const controls=()=>[0,1,2,3].filter(i=>!opts.noNext||i!==2).map(control);
+  const box={querySelectorAll:controls,
+    get innerText(){
+      if(opts.noRange)return "";
+      const offset=pages.slice(0,page).reduce((n,_,i)=>n+count(i),0);
+      return (offset+1)+" - "+(offset+count(page))+(opts.polish?" z ":" of ")+total;
+    }};
+  const decoy={getClientRects:visible,getAttribute:()=>names[2],click(){throw Error("Wrong arrow");}};
   const doc={
-    getElementById:()=>null,
+    getElementById:s=>s==="grid-header"&&!opts.noScope?box:null,
     createElement:()=>({setAttribute(){},style:{},remove(){removed++;}}),
     body:{appendChild(){}},
-    querySelectorAll:s=>s==="article"?(opts.delayed&&ticks<5?[card(1,"Estimated price:")]:pages[page]):s==="button[aria-label]"?[first,nav]:[]
+    querySelector:s=>!opts.noScope&&s.includes('aria-controls="character-grid"')?box:null,
+    querySelectorAll:s=>s==="article"?(opts.delayed&&ticks<5?[card(1,"Estimated price:")]:pages[ticks<switchAt&&oldPage>=0?oldPage:page]):s.includes("button[aria-label]")?(opts.noScope?controls():[decoy,...controls()]):[]
   };
   const ctx=vm.createContext({document:doc,URL,alert:x=>alerts.push(x),
     location:{hostname:opts.host||"www.exevopan.com",href:origin,pathname:"/",assign:u=>redirect=u},
@@ -77,6 +99,27 @@ async function scenario(pages,opts={}){
   const capped=await scenario(Array.from({length:31},(_,i)=>[card(i+1,"Estimated price: 13,727")]));
   assert.equal(capped.data.pages,30);
   assert.equal(capped.data.partial,true);
+  const all22=Array.from({length:3},(_,p)=>Array.from({length:p===2?2:10},(_,i)=>card(p*10+i+1,"Estimated price: 13,727")));
+  for(const opts of [{polish:true,rerender:true,transient:true},{rerender:true,transient:true},{noLabels:true},{noScope:true,noRange:true}]){
+    const multi=await scenario(all22,opts);
+    assert.equal(multi.data.pages,3,JSON.stringify(opts));
+    assert.equal(multi.data.seen,22);
+    assert.equal(multi.data.entries.length,22);
+    assert.equal(multi.data.partial,false);
+    assert.equal(multi.clicks,2);
+  }
+  const plRewind=await scenario(all22,{polish:true,start:2,rerender:true,transient:true});
+  assert.equal(plRewind.data.entries.length,22);
+  assert.equal(plRewind.data.pages,3);
+  assert.equal(plRewind.clicks,3);
+  for(const [opts,stop] of [[{noNext:true},"missing"],[{disabled:true},"disabled"],[{stall:true},"timeout"]]){
+    const failure=await scenario(all22,opts);
+    assert.equal(failure.data.partial,true);
+    assert.equal(failure.data.stop,stop);
+    assert.equal(failure.data.pages,1);
+    assert.equal(failure.data.entries.length,10);
+  }
+  console.log("Pass: 22 auctions / 3 pages in EN and PL, unlabeled arrows, stale React arrow, delayed grid replacement, restart, missing/disabled/stalled next arrow");
   console.log("Pass: 12 pages, 30-page cap, GitHub Pages destination");
   console.log("Pass: delayed prices, restart from first page");
   console.log("Pass: Safari price-row extraction, 2-page capture, currency labels, hidden/missing prices, invested/bid exclusion, zero-result diagnostics, ID conflict, domain guard, private fragment");

@@ -135,6 +135,8 @@ assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify(v
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,pages:30}))).pages,30);
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,pages:31}))),null);
 assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,v:2}))),null);
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,stop:"timeout"}))).stop,"timeout");
+assert.equal(decodeExevoFragment("#ep-sync="+encodeURIComponent(JSON.stringify({...v3,stop:"<b>unsafe</b>"}))).stop,"");
 const synced=syncEntries(decoded,[listing],{});
 assert.equal(synced.matched,1);
 assert.equal(synced.saved,1);
