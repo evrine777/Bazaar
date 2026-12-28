@@ -39,7 +39,7 @@ const Flips = (() => {
   }
   function status() {
     if(!here()) return;
-    $("#freshness").textContent=scan?`Flipy · skan ${when(scan.at)}`:"Flipy · skan rynku";
+    scanHeader(scan?.at,!!error || !!scan?.partial);
     const notes=[];
     if(error) notes.push(error);
     if(scan && stale()) notes.push("Skan ma ponad 3 godziny. Wstrzymano oznaczanie okazji do czasu aktualizacji.");
@@ -61,7 +61,7 @@ const Flips = (() => {
     if(!scan) { view.innerHTML=empty("Brak dostępnych aukcji do analizy."); return; }
     if(!$("#flip-root")) mount();
     else if(at!==scan.at || fresh) results();
-    if(success && fresh) $("#banner").insertAdjacentHTML("beforeend",`<div class="note">${at===scan.at?"To ostatni dostępny skan":"Wczytano skan"} z ${when(scan.at)}. Skaner działa mniej więcej co godzinę.</div>`);
+    if(success && fresh) $("#banner").insertAdjacentHTML("beforeend",`<div class="note">${at===scan.at?"To ostatni dostępny skan":"Wczytano skan"} z ${when(scan.at)}. Plan skanów co ${planMinutes} min.</div>`);
   }
   function refresh(fresh=false) {
     if(loading) return loading;
@@ -253,6 +253,7 @@ const Flips = (() => {
   }
   function tick() {
     if(!here()||document.hidden||!scan||!$("#flip-root")) return;
+    scanHeader(scan.at,!!error || !!scan.partial);
     if(timing()!==lastKey && !document.activeElement?.matches("#flip-root input")) {status();results();}
     for(const el of view.querySelectorAll("[data-fend]")) el.textContent=left(el.dataset.fend);
   }

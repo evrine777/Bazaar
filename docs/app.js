@@ -1380,12 +1380,44 @@ function bidChart(el) {
 }
 
 /* ---------- ramka ---------- */
+const planMinutes=30;
+const scanTime=stamp=>new Date(stamp).toLocaleTimeString("pl-PL",{timeZone:"Europe/Warsaw",hour:"2-digit",minute:"2-digit"});
+function scanSummary(last, now=Date.now()){
+  const time=Date.parse(last), available=Number.isFinite(time);
+  const age=available?Math.max(0,Math.floor((now-time)/60000)):null;
+  const stamp=available?(day(last)===day(now)?scanTime(time):when(last)):"";
+  const step=planMinutes*60000;
+  return {age, next:scanTime((Math.floor(now/step)+1)*step),
+    text:available?`Skan ${stamp} · plan co ${planMinutes} min`:"Brak skanu",
+    elapsed:age==null?"Brak danych":age<1?"Poniżej minuty":age<60?age+" min":
+      Math.floor(age/60)+" godz. "+age%60+" min"};
+}
+function scanHeader(last,problem=false){
+  const summary=scanSummary(last);
+  const state=problem||summary.age===null?"error":summary.age>=60?"late":"ok";
+  const info=$("#scanInfo");
+  info.dataset.state=state;
+  const label=$("#freshness");
+  if(label.textContent!==summary.text) label.textContent=summary.text;
+  $("#scanAt").textContent=summary.age===null?"Brak danych":when(last);
+  $("#scanAge").textContent=summary.elapsed;
+  $("#scanNext").textContent=summary.next;
+}
+document.addEventListener("click",e=>{
+  if(!e.target.closest("#scanInfo")) $("#scanInfo").open=false;
+});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && $("#scanInfo").open){
+    $("#scanInfo").open=false;
+    $("#scanInfo summary").focus();
+  }
+});
 function header() {
   const banner = [];
-  if (!DATA) { $("#freshness").textContent = "Brak danych"; $("#banner").innerHTML = ""; return; }
+  if (!DATA) { scanHeader(null); $("#banner").innerHTML = ""; return; }
   const last = DATA.status.last_ok;
   const age = last ? Math.round((Date.now() - new Date(last)) / 60000) : null;
-  $("#freshness").textContent = last ? `Skan ${when(last)} · co ok. godzinę` : "Skaner nie wykonał jeszcze udanego skanu";
+  scanHeader(last,!!loadError || !DATA.status.fresh);
   if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
   else if (age > 180) banner.push("Dane mają ponad 3 godziny. Sprawdź zakładkę Actions na GitHubie.");
   if (DATA.status.skipped_stale) banner.push("Pominięte EK z nieaktualną ceną: "+Number(DATA.status.skipped_stale)+".");
