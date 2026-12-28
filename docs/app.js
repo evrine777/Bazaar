@@ -134,7 +134,7 @@ function matches(a, beforeGroup=false) {
   return (limit === null || (fees != null && a.bid != null && a.bid + fees <= limit))
     && atLeast(a.level, f.levelMin) && (num(f.levelMax) === null || a.level <= +f.levelMax)
     && atLeast(a.sword, f.sword) && atLeast(a.charm, f.charm) && atLeast(a.boss, f.boss)
-    && (!f.transfer || a.transfer === "TAK") && (beforeGroup || ((!f.below || underMax(a)) && (!f.ending || soon(a)) && (!f.express || canWait(a))))
+    && (!f.transfer || a.transfer === "TAK") && (beforeGroup || ((!f.below || group(a)==="worth") && (!f.ending || soon(a)) && (!f.express || canWait(a))))
     && (!f.regular || (a.transfer==="TAK" && ["regular","home"].includes(a.transfer_kind)))
     && (!f.unknown || a.transfer_kind==="unknown")
     && (!f.preferred || a.level >= 800)
@@ -953,13 +953,18 @@ function card(a) {
 }
 
 function compact(a) {
+  const skill=(label,n)=>`<span>${label} <b>${n==null?"–":tc(n)}</b></span>`;
+  const fee=a.transfer==="NIE"?"Transfer niedostępny":a.transfer_kind==="home"?"Na miejscu":
+    a.extra_cost==null?"Koszt nieznany":`${kind(a)} +${coins(a.extra_cost)}`;
   return `<article class="compact tone-${verdict(a)[0]}" data-aid="${Number(a.id)}">
     <a class="shortRow" href="#a/${Number(a.id)}">
-      <span class="person"><strong>${esc(a.name)}</strong><small>${a.level} lvl · sword ${esc(a.sword ?? "?")} · ${esc(a.world)}</small></span>
-      <span class="shortCost"><small>${a.bid_type === "Current Bid" ? "Teraz" : "Minimum"}</small><strong>${coins(a.bid)}</strong></span>
-      <span class="shortLimit"><small>Okazja do</small><strong>${coins(bidLimit(a))}</strong>${marketLimit(a) == null ? "" : `<small>rynkowo ${coins(marketLimit(a))}</small>`}</span>
+      <span class="person"><strong>${esc(a.name)}</strong><small>${Number(a.level)} lvl · ${esc(a.world)}</small></span>
+      <span class="shortStats">${skill("Sword",a.sword)}${skill("Charm",a.charm)}${skill("Boss",a.boss)}</span>
+      <span class="shortCost"><small>${priceType(a)}</small><strong>${coins(a.bid)}</strong></span>
+      <span class="shortLimit"><small>Okazja do</small><strong>${coins(bidLimit(a))}</strong></span>
       <span class="shortTime"><small>Koniec za</small>${endsIn(a)}</span>
-      <span class="shortVerdict">${statusLine(a)}<small>z transferem ${overall(a)}</small></span>
+      <span class="shortVerdict">${statusLine(a)}${marketLimit(a)==null?"":`<small>Rynek do <b>${coins(marketLimit(a))}</b></small>`}</span>
+      <span class="shortTotal"><small>${fee}</small>${a.transfer==="NIE"?"":`<span>Razem <b>${overall(a)}</b></span>`}</span>
     </a>${starButton(a.id)}</article>`;
 }
 
@@ -982,24 +987,101 @@ function group(a) {
   const tone = verdict(a)[0];
   if (tone === "no") return "over";
   if (tone === "fair") return "fair";
-  return room(a) > 0 && !sourceOld(a) ? "worth" : "check";
+  return tone==="yes" ? "worth" : "check";
 }
 const GROUPS = [["worth", "Warto licytować", "Okazja: cena mieści się w ostrożnym limicie."],
   ["fair", "W cenie rynkowej", "Nie okazja, ale cena nie przekracza typowej wartości."],
-  ["check", "Do sprawdzenia", "Brakuje danych albo cena jest na granicy."],
+  ["check", "Do sprawdzenia", "Cena na granicy, niepewna wycena lub niepełne dane."],
   ["over", "Za drogie", "Cena jest powyżej obu kwot."]];
+
+// Zdarzenia obejmują aktywne EK. Godzina to odczyt, nie chwila licytacji.
+const activity={kind:"all",hours:24,scope:"all"};
+function movements(rows,hours,now=Date.now()){
+  const start=now-hours*3600000,events=[];
+  for(const a of rows){
+    if(!(Date.parse(a.end_utc)>now)) continue;
+    let previous=null;
+    const history=(a.bid_history||[]).filter(h=>h && ["Minimum Bid","Current Bid"].includes(h.type) &&
+      priceNumber(h.bid) && Number.isFinite(Date.parse(h.t))).slice().sort((x,y)=>Date.parse(x.t)-Date.parse(y.t));
+    const first=Date.parse(a.first_seen);
+    if(first>=start&&first<=now) events.push({a,time:first,kind:"new",bid:history[0]?.bid??null,type:history[0]?.type});
+    for(const h of history){
+      const time=Date.parse(h.t);
+      if(previous && time>=start && time<=now){
+        const opening=previous.type==="Minimum Bid" && h.type==="Current Bid";
+        const delta=h.bid-previous.bid;
+        if(opening||delta!==0) events.push({a,time,kind:"bid",opening,delta,from:previous.bid,bid:h.bid,type:h.type});
+      }
+      previous=h;
+    }
+  }
+  return events.sort((x,y)=>y.time-x.time || x.a.name.localeCompare(y.a.name,"pl"));
+}
+function rankingViews(){
+  const prices=location.hash==="#wyceny",changes=location.hash==="#zmiany";
+  const style=(id,label,icon)=>`<button data-layout="${id}" aria-pressed="${!prices && !changes && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
+  const link=(hash,label,icon,on)=>`<a href="#${hash}" class="pricesLink ${on?"selected":""}" ${on?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${label}</a>`;
+  return `<div class="toolbar"><div class="layout" role="group" aria-label="Widok rankingu">
+    ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
+    ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
+    ${link("wyceny","Wyceny",'<path d="M4 20V10m8 10V4m8 16v-7"/>',prices)}
+    ${link("zmiany","Zmiany",'<path d="M3 11a9 9 0 1 1 2.8 7M3 5v6h6M12 7v5l3 2"/>',changes)}
+    </div></div>`;
+}
+function movement(e){
+  const a=e.a, change=e.kind==="bid";
+  const label=!change?"Nowa w skanerze":e.opening?"Pierwszy bid":e.type==="Minimum Bid"?"Zmiana minimum":"Zmiana bidu";
+  const price=e.opening && e.delta===0?`<strong>${coins(e.bid)}</strong> <span class="was">za minimum</span>`:change?`<span class="was">${tc(e.from)} <span aria-hidden="true">→</span></span> <strong>${coins(e.bid)}</strong>`:
+    e.bid==null?"":`<span class="was">${e.type==="Current Bid"?"Bid":"Minimum"}</span> <strong>${coins(e.bid)}</strong>`;
+  const delta=change&&e.delta!==0?`<b class="moveDelta">${signed(e.delta)} TC</b>`:"";
+  return `<article class="movement" data-aid="${Number(a.id)}" data-event="${e.time}">
+    <a href="#a/${Number(a.id)}">
+      <span class="moveTop"><time datetime="${new Date(e.time).toISOString()}">${scanTime(e.time)}</time><span class="${change?"bidKind":"newKind"}">${label}</span></span>
+      <span class="moveWho"><strong>${esc(a.name)}</strong><small>${Number(a.level)} lvl · ${esc(a.world)}</small></span>
+      <span class="movePrice"><span>${price}</span>${delta}</span>
+    </a>${starButton(a.id)}</article>`;
+}
+function changesView(){
+  const ids=watched();
+  const rows=live().filter(a=>activity.scope==="watch"?ids.has(a.id):activity.scope==="filtered"?matches(a):true);
+  const items=movements(rows,activity.hours);
+  const shown=items.filter(e=>activity.kind==="all"||e.kind===activity.kind);
+  const metric=(kind,label)=>`<button class="metric" data-activity="${kind}" aria-pressed="${kind===activity.kind}"><span>${label}</span><b>${items.filter(e=>kind==="all"||e.kind===kind).length}</b></button>`;
+  const opt=(key,label)=>`<option value="${key}" ${key===activity.scope?"selected":""}>${label}</option>`;
+  let date="";
+  const timeline=shown.map(e=>{
+    const stamp=day(e.time);
+    const heading=stamp!==date?`<h3 class="moveDay">${stamp===day(Date.now())?"Dzisiaj":stamp}</h3>`:"";
+    date=stamp;
+    return heading+movement(e);
+  }).join("");
+  return `<section class="controls">
+    <div class="metrics" role="group" aria-label="Rodzaj zdarzenia">${metric("all","Wszystkie")}${metric("bid","Bidy")}${metric("new","Nowe EK")}</div>
+    ${rankingViews()}
+    </section>
+    <section class="changes">
+      <div class="moveTools">
+        <select data-activity-scope aria-label="Zakres aukcji">${opt("all","Wszystkie EK")}${opt("filtered","Filtry rankingu")}${opt("watch","Obserwowane")}</select>
+        <div class="seg" role="group" aria-label="Okres">
+          ${[24,168].map(h=>`<button data-window="${h}" aria-pressed="${activity.hours===h}">${h===24?"24 h":"7 dni"}</button>`).join("")}
+        </div>
+      </div>
+      <p class="hint">Aktywne aukcje · godziny odczytu skanera</p>
+      ${timeline||empty(activity.scope==="watch"&&!ids.size?"Dodaj aukcję do obserwowanych, stukając gwiazdkę w rankingu.":"Brak zmian dla wybranego okresu i filtrów.")}
+    </section>`;
+}
 
 function ranking() {
   const prices=location.hash==='#wyceny';
   const all=live(), filtered=all.filter(a=>matches(a,true));
-  const slices={all:()=>true, below:underMax, ending:soon, express:canWait};
+  const slices={all:()=>true, below:a=>group(a)==="worth", ending:soon, express:canWait};
   const slice=Object.keys(slices).find(k=>k!=="all" && ui.filters[k]) || "all";
   const shown=filtered.filter(slices[slice]).sort((SORTS[ui.sort] || SORTS.score)[1]);
   shown.sort((a,b)=>(a.transfer==="NIE")-(b.transfer==="NIE"));
   const options=Object.entries(SORTS).map(([k,[label]])=>`<option value="${k}" ${k===ui.sort?"selected":""}>${label}</option>`).join("");
   const toggle=(id,label)=>`<button data-quick="${id}" aria-pressed="${!!ui.filters[id]}">${label}</button>`;
   const n=Object.entries(ui.filters).filter(([k,v])=>!(k in slices) && k!=="budget" && v!=="" && v!==false && v!=null).length;
-  const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}</b></button>`;
+  const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}${id==="all"&&filtered.length!==all.length?`<small> / ${all.length}</small>`:""}</b></button>`;
   const grid=rows=>prices?quoteRows(rows):`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
   const split=!prices && ui.sort==="score";
   const groups=split?GROUPS.map(([id,title,note])=>{
@@ -1010,30 +1092,24 @@ function ranking() {
     return `<h2 class="group ${id}">${title} <span>${rows.length}</span></h2><p class="groupNote">${note}</p>${body}`;
   }).join(""):"";
   const known=all.filter(a=>a.transfer==="TAK" && a.extra_cost!=null).length;
-  const style=(id,label,icon)=>`<button data-layout="${id}" title="${label}" aria-pressed="${!prices && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
   const express=filtered.filter(canWait).length;
   return `<section class="controls">
     <div class="metrics ${express?"four":""}" role="group" aria-label="Wybierz grupę aukcji">${kpi("all",n||budget()!=null?"Po filtrach":"Wszystkie")}${kpi("below","Okazje")}${kpi("ending","Do 24 h")}${express?kpi("express",ui.wait?"Czekanie":"Express"):""}</div>
-    <div class="toolbar">
-      <div class="layout" role="group" aria-label="Widok">
-        ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
-        ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
-        <a href="#wyceny" class="pricesLink ${prices?"selected":""}" ${prices?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m8 10V4m8 16v-7"/></svg>Wyceny</a>
-      </div>
-    </div>
+    ${rankingViews()}
     <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i sortowanie${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>
       <label class="sortField">Kolejność<select aria-label="Sortowanie" data-sort>${options}</select></label>
       <div class="quick">${toggle("preferred","800+ lvl")}${toggle("sword124","Sword 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW lub Primal do zrobienia")}${toggle("regular","Bez Expressu")}</div>
       ${prices?"":priceMode()}
-      ${filterForm()}</details>
+      ${filterForm()}
     ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
-    </section>
+    </details></section>
     ${prices?quoteIntro():""}
     ${slice==="express"?'<p class="hint beforeList">Aukcje wymagające Expressu przy transferze od razu po zakupie.</p>':""}
-    ${split && shown.length && !shown.some(a=>group(a)==="worth")?'<p class="nothing">Teraz żadna aukcja nie mieści się w limicie.</p>':""}
+    ${split && shown.length && !shown.some(a=>group(a)==="worth")?'<p class="nothing">Brak okazji dla tego wyboru.</p>':""}
     ${split?groups:shown.length?grid(shown):""}
     ${shown.length?"":empty(all.length?`Brak aukcji dla tego wyboru. <button data-clean>Pokaż wszystkie${budget()!=null?" w budżecie":""}</button>`:"Brak aktywnych aukcji w tym skanie.")}
     <details class="card info fold"><summary>Jak czytać ten panel?</summary>
+      <p>Filtr <b>Okazje</b> pokazuje wyłącznie aukcje z dodatnim zapasem, aktualnym odczytem i bez ostrzeżenia o zawyżonej wycenie.</p>
       <p><b>Okazja do</b> to dolna granica naszej wyceny po odjęciu zapasu bezpieczeństwa i transferu. Liczymy ją od niższej z dwóch wartości: na Celeście i na obecnym świecie postaci.</p>
       <p><b>Rynkowo do</b> to typowa cena po odjęciu transferu: niższa z dwóch kwot, szacunku modelu i mediany podobnych sprzedaży (level, sword, charm) z ostatnich 45, 90 lub 180 dni archiwum. Same podobne sprzedaże z różnych światów częściej prowadziły do przepłacenia. Niższy budżet obniża obie kwoty.</p>
       <p>Na pasku zielone pole to okazja, żółte cena rynkowa, a kropka to cena teraz. „Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. <a href="#market">Sprawdzian wyceny jest w zakładce Rynek</a>.</p>
@@ -1094,7 +1170,7 @@ function detail(id) {
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
   const fold = (title, body) => `<details class="card fold"><summary>${title}</summary>${body}</details>`;
-  return `<p class="return"><a href="#${ui.returnTo}">‹ ${({ranking:"Ranking",wyceny:"Wyceny",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
+  return `<p class="return"><a href="#${ui.returnTo}">‹ ${({ranking:"Ranking",wyceny:"Wyceny",zmiany:"Zmiany",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
     <div class="card heroDetail listing tone-${verdict(a)[0]}">
       <div class="head">${ring(a.score)}<div class="who"><h2>${esc(a.name)}</h2>
         <div class="sub">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div></div>${starButton(a.id)}</div>
@@ -1434,7 +1510,7 @@ function render() {
   const count = $("#compare-count");
   if (count) count.textContent = compared ? " ("+compared+")" : "";
   const navPage=route.startsWith("a/")?ui.returnTo:route;
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(navPage==="wyceny"?"ranking":navPage)));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(["wyceny","zmiany"].includes(navPage)?"ranking":navPage)));
   if (route==="flipy") { Flips.open(); return; }
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
@@ -1444,7 +1520,7 @@ function render() {
   }
   view.dataset.scan=DATA.generated_at;
   view.dataset.minutes=timingKey();
-  const views = { ranking, wyceny:ranking, compare, watch: watchList, market: marketView, settings };
+  const views = { ranking, wyceny:ranking, zmiany:changesView, compare, watch: watchList, market: marketView, settings };
   const expanded=[...view.querySelectorAll("details.fold[open]")].map(el=>el.querySelector("summary").textContent);
   view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)();
   for(const el of view.querySelectorAll("details.fold")) if(expanded.includes(el.querySelector("summary").textContent)) el.open=true;
@@ -1477,7 +1553,11 @@ view.addEventListener("click", e => {
   }
   if (d.layout) {
     ui.compact=d.layout==="list"; save_("compact",ui.compact);
-    if(location.hash==="#wyceny"){location.hash="ranking";return;}
+    if(["#wyceny","#zmiany"].includes(location.hash)){location.hash="ranking";return;}
+  } else if (d.activity) {
+    activity.kind=d.activity;
+  } else if (d.window) {
+    activity.hours=Number(d.window);
   } else if (d.slice) {
     const next=d.slice!=="all" && !ui.filters[d.slice];
     for (const k of ["below","ending","express"]) ui.filters[k]=next && k===d.slice;
@@ -1539,23 +1619,24 @@ view.addEventListener("change", e => {
     if (d.filter==="transfer" && el.checked) ui.filters.unknown = false;
     save_("filters", ui.filters);
     if (el.type !== "checkbox") return;
-  } else if ("sort" in d) { ui.sort = el.value; save_("sort", ui.sort); }
+  } else if ("activityScope" in d) { activity.scope=el.value; }
+  else if ("sort" in d) { ui.sort = el.value; save_("sort", ui.sort); }
   else if ("add" in d && el.value) { ui.compare = [...ui.compare.filter(find), +el.value].slice(-3); save_("compare", ui.compare); }
   else if (d.scanner) { const s = draft(); s.values[d.scanner] = el.value; save_("scanner", s); }
   else return;
   render();
 });
 
-let lastId=null;
+let lastId=null,lastEvent=null;
 view.addEventListener("click", e=>{
  const a=e.target.closest('a[href^="#a/"]');
- if(a){lastId=Number(a.hash.slice(3));if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny"].includes(location.hash)?location.hash.slice(1):"ranking";}
+ if(a){lastId=Number(a.hash.slice(3));lastEvent=Number(a.closest("[data-event]")?.dataset.event);if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny","#zmiany"].includes(location.hash)?location.hash.slice(1):"ranking";}
 });
 addEventListener("hashchange", e=>{
   if(location.hash.startsWith("#ep-sync=")){takeExevoFragment();refresh();}
   render();
   const back=new URL(e.oldURL).hash.startsWith("#a/") && (!location.hash||location.hash==="#"+ui.returnTo);
-  const target=back && lastId && view.querySelector('[data-aid="'+lastId+'"]');
+  const target=back && lastId && ((lastEvent && view.querySelector('[data-aid="'+lastId+'"][data-event="'+lastEvent+'"]')) || view.querySelector('[data-aid="'+lastId+'"]'));
   if(target) target.scrollIntoView({block:"start"}); else scrollTo(0,0);
 });
 let width = innerWidth;
@@ -1577,7 +1658,9 @@ function updateClocks() {
   else header();
 }
 function timingKey() {
-  return live().map(a=>a.id+":"+Number(soon(a))+Number(sourceOld(a))).join(",");
+  const now=Date.now();
+  const activityKey=location.hash==="#zmiany"?day(now)+":"+movements(live(),activity.hours,now).length+":":"";
+  return activityKey+live().map(a=>a.id+":"+Number(soon(a))+Number(sourceOld(a))).join(",");
 }
 
 let running=null;

@@ -4,7 +4,7 @@ Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na 
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) pobiera aktualne aukcje z publicznego API Exiva Trade co godzinę i po zmianach kodu skanera. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie na Discordzie są wyłączone (`"enabled": false` w `alerts.json`); zmiana na `true` włącza je ponownie. Poprzedni workflow Bazaar Hunter jest wyłączony.
+Harmonogram **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) przewiduje start skanów o :00 i :30, a także po zmianach kodu skanera. GitHub może opóźniać uruchomienia. Nagłówek pokazuje godzinę skanu i po rozwinięciu jego wiek. Aktywna karta sprawdza aktualizacje co 5 minut. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie Discord są włączone w `alerts.json`. Zmiany bidów dotyczą całego rankingu EK. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|
@@ -15,6 +15,9 @@ Aktywny workflow **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) po
 
 ## Dashboard
 Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
+
+### Zmiany w rankingu
+[Zmiany](https://evrine777.github.io/Bazaar/#zmiany) obejmują aktywne aukcje EK z ostatnich 24 godzin lub 7 dni. „Nowa w skanerze” oznacza pierwszy odczyt. Godziny dotyczą zapisów skanera. Zdarzenia pomiędzy odczytami mogą nie być widoczne. Dostępne zakresy to wszystkie EK, aukcje zgodne z lokalnymi filtrami rankingu i obserwowane.
 
 ### Wyceny trzech źródeł
 
