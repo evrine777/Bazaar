@@ -1,0 +1,40 @@
+---
+name: Bazaar Hunter Budzik
+
+# Po każdym skanie "Bazaar Hunter Live" uruchamia ten budzik. Czeka on na "Wait timer"
+# środowiska co-30-minut (Settings > Environments, 25 minut) i startuje następny skan.
+# Czekanie nie zajmuje maszyny ani minut Actions.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Czas nastawienia budzika (sekundy), wpisuje go skaner"
+        required: true
+        type: string
+
+permissions:
+  actions: write
+
+concurrency:
+  group: bazaar-timer
+  cancel-in-progress: true
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    environment: co-30-minut
+    timeout-minutes: 5
+    steps:
+      - name: Uruchom następny skan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+        run: |
+          [[ "$SINCE" =~ ^[0-9]+$ ]] || { echo "Zły czas"; exit 1; }
+          # Bez Wait timer skany odpalałyby się jeden po drugim, więc wtedy budzik staje.
+          if (( $(date +%s) - SINCE < 1200 )); then
+            echo "::warning::Ustaw Wait timer = 25 w Settings > Environments > co-30-minut."
+            exit 0
+          fi
+          gh workflow run hunter-live.yml -R "$GITHUB_REPOSITORY" --ref main

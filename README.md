@@ -4,7 +4,7 @@ Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na 
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Harmonogram **Bazaar Hunter Live** (`.github/workflows/hunter-live.yml`) przewiduje start skanów o :00 i :30, a także po zmianach kodu skanera. GitHub może opóźniać uruchomienia. Nagłówek pokazuje godzinę skanu i po rozwinięciu jego wiek. Aktywna karta sprawdza aktualizacje co 5 minut. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie Discord są włączone w `alerts.json`. Zmiany bidów dotyczą całego rankingu EK. Poprzedni workflow Bazaar Hunter jest wyłączony.
+Skany idą co ok. 30 minut: po każdym przebiegu **Bazaar Hunter Live** (`hunter-live.yml`) budzik `hunter-timer.yml` czeka na **Wait timer** środowiska `co-30-minut` (Settings → Environments, wartość 25) i startuje następny. Harmonogram o :00 i :30 jest zapasem, który wznawia łańcuch, bo GitHub często opóźnia lub pomija takie starty. Skan startuje też po zmianach kodu skanera. Nagłówek pokazuje godzinę skanu i po rozwinięciu jego wiek. Aktywna karta sprawdza aktualizacje co 5 minut. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie Discord są włączone w `alerts.json`. Zmiany bidów dotyczą całego rankingu EK. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|

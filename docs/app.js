@@ -1456,14 +1456,15 @@ function bidChart(el) {
 }
 
 /* ---------- ramka ---------- */
-const planMinutes=30;
+const planMinutes=30, wakeMinutes=25; // budzik: hunter-timer.yml
 const scanTime=stamp=>new Date(stamp).toLocaleTimeString("pl-PL",{timeZone:"Europe/Warsaw",hour:"2-digit",minute:"2-digit"});
 function scanSummary(last, now=Date.now()){
   const time=Date.parse(last), available=Number.isFinite(time);
   const age=available?Math.max(0,Math.floor((now-time)/60000)):null;
   const stamp=available?(day(last)===day(now)?scanTime(time):when(last)):"";
   const step=planMinutes*60000;
-  return {age, next:scanTime((Math.floor(now/step)+1)*step),
+  const wake=time+wakeMinutes*60000;
+  return {age, next:available&&wake>now?"ok. "+scanTime(wake):scanTime((Math.floor(now/step)+1)*step),
     text:available?`Skan ${stamp} · plan co ${planMinutes} min`:"Brak skanu",
     elapsed:age==null?"Brak danych":age<1?"Poniżej minuty":age<60?age+" min":
       Math.floor(age/60)+" godz. "+age%60+" min"};

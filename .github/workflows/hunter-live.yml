@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: write   # potrzebne do zapisu historii w gałęzi bazaar-data
+  actions: write    # potrzebne do nastawiania budzika (hunter-timer.yml)
 
 concurrency:
   group: bazaar-hunter
@@ -34,7 +35,25 @@ env:
   PYTHONUNBUFFERED: '1'
 
 jobs:
+  # Harmonogram GitHuba jest tylko zapasem: gdy budzik czeka, nie dokłada skanu.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - name: Czy budzik czeka
+        id: check
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          waiting=$(gh run list -R "$GITHUB_REPOSITORY" --workflow hunter-timer.yml --status waiting --json databaseId --jq length) || waiting=0
+          if [ "${waiting:-0}" -gt 0 ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
   scan:
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -73,3 +92,14 @@ jobs:
       - name: Zapisz historię
         if: always() && steps.restore.outcome == 'success'
         run: python state.py save
+
+  arm:
+    needs: [gate, scan]
+    if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' && inputs.tryb != 'test' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Nastaw budzik na następny skan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run hunter-timer.yml -R "$GITHUB_REPOSITORY" --ref main -f since="$(date +%s)"
