@@ -1,10 +1,11 @@
 {
   "_opis": "Ustawienia alertów na Discordzie. Możesz je zmieniać w przeglądarce na GitHubie.",
-  "enabled": false,
+  "enabled": true,
   "min_score": 45,
   "include_unvalued": true,
   "unvalued_min_score": 45,
   "bid_changes": true,
+  "bid_changes_all_ranked": true,
   "ending_hours": [24, 2],
   "max_new_per_run": 10,
   "heartbeat": true,

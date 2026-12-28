@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 import bazaar_hunter
+import bid_alerts
 import config
 import export
 import portal_quotes
@@ -106,7 +107,7 @@ class State:
 
     def __init__(self, store):
         self.db = store.db
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA + bid_alerts.SCHEMA)
 
     def get(self, key, default=None):
         row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
@@ -129,6 +130,7 @@ class State:
                     "INSERT OR REPLACE INTO alerts VALUES(?,?,?,?)",
                     [(event["row"]["id"], kind, event["row"]["bid"], now.isoformat())
                      for kind in event["marks"]])
+                bid_alerts.mark(self.db, event)
 
 
 def attractive(r, settings):
@@ -201,6 +203,8 @@ def embed(event):
     price = f"{'Bid' if r['bid_type'] == 'Current Bid' else 'Minimum'}: **{tc(r['bid'])} TC**"
     if event["previous"] is not None:
         price += f" (poprzednio {tc(event['previous'])})"
+    if event.get("first_bid"):
+        price += " · pierwsza oferta"
     if r["value"] is None:
         worth = f"Brak wyceny: {r['reason'][:150]}"
     else:
@@ -336,6 +340,9 @@ def update_flips(store, state, settings):
 def run(store, discord, settings, now=None, online=True):
     now = now or utcnow()
     state = State(store)
+    track_rank_bids = settings["bid_changes"] and settings.get("bid_changes_all_ranked", False)
+    if track_rank_bids:
+        bid_alerts.seed_previous(state.db, store, state.get("seen_ids"))
     if not scan_safely(store, state, discord, settings, now):
         print("Brak nowego skanu. Zachowuję ostatnie poprawne dane.")
         until = state.get("blocked_until")
@@ -356,7 +363,10 @@ def run(store, discord, settings, now=None, online=True):
     if online and valuator is None:
         print("::warning::Brak archiwum wycen, publikuję same aukcje")
     heartbeat(discord, state, settings, rows, now)
-    events = plan(rows, state.sent(), settings, utcnow())
+    alert_now = utcnow()
+    events = plan(rows, state.sent(), settings, alert_now)
+    if track_rank_bids:
+        events = bid_alerts.merge(state.db, rows, events, alert_now)
     print(f"Alerty do wysłania: {len(events)}")
     done = deliver(discord, state, events, now)
     print(f"Wysłane: {done}")
