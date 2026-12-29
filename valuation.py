@@ -172,12 +172,15 @@ def segment_factor(results):
 class Valuator:
     segment = 1.0  # starszy model z cache nie ma tej wartości
 
-    def __init__(self, sales, unsold=(), today=None):
+    def __init__(self, sales, unsold=(), today=None, archive_until=None):
         if len(sales) < 1000:
             raise ValueError(f"Za mało transakcji do wyceny ({len(sales)})")
         self.sales = sales
         self.unsold = list(unsold)
         self.last = sales[-1]["end"]
+        # Pojedyncze nowe sprzedaże z naszego skanera nie odświeżają całego archiwum.
+        self.archive_until = archive_until or self.last
+        self.own = 0
         self.today = today or dt.date.today().isoformat()
         cut = shift(self.last, 1)
         self.model, self.factor, _ = fit_corrected(sales, cut)
@@ -216,7 +219,7 @@ class Valuator:
         estimate = float(self.model.predict([x])[0]) * self.scale(x)
         out["asking"] = self.asking(x)
         grade, why = classify(estimate, comps)
-        age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.last)).days
+        age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.archive_until)).days
         if grade and age > 45:
             grade, why = "słaba", why + f", archiwum sprzed {age} dni"
         if grade not in self.bands:

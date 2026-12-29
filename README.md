@@ -135,3 +135,5 @@ Zwykła mediana dla podobnego level i sword myli się o ok. 20%.
 
 ## Testy
     python -m unittest -v
+
+Publiczne archiwum sprzedaży bywa spóźnione, więc wycena uczy się też z wyników aukcji zapisanych przez nasz skaner (`sales.own`). Duże gemy ważą w punktacji 7 (wcześniej 3).

@@ -75,6 +75,9 @@ def accuracy(store):
     for r in store.accuracy():
         item = dict(r)
         item["sold"] = item.pop("bid_type") == "Winning Bid"
+        gems = json.loads(item.pop("details", None) or "{}").get("gems")
+        item["greater_gems"] = None if gems is None else sum(
+            g["gem"].startswith("Greater") for g in gems)
         out.append(item)
     return out
 
@@ -121,7 +124,8 @@ def market(valuator, level_from, level_to, today):
             "recent": [trim(s) for s in sorted(recent, key=lambda s: s["end"], reverse=True)
                        if s["sword"] >= 123][:40],
             "exiva": exiva.reference(low, fetch=False)})
-    return {"archive_until": valuator.last, "transactions": len(valuator.sales),
+    return {"archive_until": getattr(valuator, "archive_until", valuator.last),
+            "own_sales": getattr(valuator, "own", 0), "transactions": len(valuator.sales),
             "correction": round(valuator.factor, 3),
             "segment_correction": round(valuator.segment, 3), "bands": bands}
 

@@ -98,7 +98,7 @@ def official_scan(store):
         print(f"Błędy: {errors}")
 
 
-def load_valuator(args=None):
+def load_valuator(args=None, store=None):
     """Wycena albo None (z komunikatem), gdy brakuje bibliotek lub archiwum."""
     try:
         import sales
@@ -109,8 +109,14 @@ def load_valuator(args=None):
             except (OSError, subprocess.CalledProcessError) as e:
                 print(f"Uwaga: nie zaktualizowano archiwum ({e})")
         sold, unsold = sales.load()
-        print(f"Uczę wycenę na {len(sold)} transakcjach (to chwilę trwa)...")
-        return valuation.Valuator(sold, unsold)
+        archive_until = max((s["end"] for s in sold), default=None)
+        own = sales.own(store, {s["id"] for s in sold}) if store else []
+        sold = sorted(sold + own, key=lambda s: (s["end"], s["id"]))
+        print(f"Uczę wycenę na {len(sold)} transakcjach, w tym {len(own)} z naszego skanera "
+              "(to chwilę trwa)...")
+        valuator = valuation.Valuator(sold, unsold, archive_until=archive_until)
+        valuator.own = len(own)
+        return valuator
     except ImportError as e:
         print(f"Brak wyceny: pip install -r requirements.txt ({e})")
     except ValueError as e:
@@ -236,15 +242,15 @@ def main():
         for h in store.history(args.auction_id):
             print(h["seen_at"], h["bid_type"], h["bid"], h["status"], "koniec", h["end"])
     elif args.cmd == "top":
-        show_top(store, args.count, load_valuator(args), not args.offline)
+        show_top(store, args.count, load_valuator(args, store), not args.offline)
     elif args.cmd == "explain":
         rows = store.rows("auction_id=? AND details IS NOT NULL", (args.auction_id,))
         if not rows:
             sys.exit("Nie ma szczegółów tej aukcji w bazie (uruchom scan)")
-        print(report.block(evaluate(rows[0], store.worlds(), load_valuator(args),
+        print(report.block(evaluate(rows[0], store.worlds(), load_valuator(args, store),
                                     scoring.load_weights(), not args.offline)))
     elif args.cmd == "backtest":
-        valuator = load_valuator(args)
+        valuator = load_valuator(args, store)
         if valuator:
             show_backtest(valuator)
     else:
@@ -253,7 +259,7 @@ def main():
             try:
                 scan(store)
                 if loaded != datetime.now(timezone.utc).date():  # archiwum raz dziennie
-                    valuator, loaded = load_valuator(args), datetime.now(timezone.utc).date()
+                    valuator, loaded = load_valuator(args, store), datetime.now(timezone.utc).date()
                 show_top(store, 10, valuator, not args.offline)
             except Blocked as e:
                 sys.exit(f"STOP: {e}\nSkaner nie obchodzi zabezpieczeń.")

@@ -1,15 +1,15 @@
 {
   "_opis": "Wagi zmieniają ocenę 0-100, nie zmieniają szacowanej wartości rynkowej.",
   "score_weights": {
-    "price_gap": 27,
+    "price_gap": 24,
     "sword": 15,
     "charm": 13,
     "boss": 10,
     "free_quests": 9,
     "level": 8,
     "transfer": 6,
-    "quests": 4,
-    "gems": 3,
+    "quests": 3,
+    "gems": 7,
     "collections": 3,
     "mastery": 2
   },
@@ -20,7 +20,7 @@
     "charm": [[0, 0], [5000, 0.25], [10000, 0.75], [14000, 1]],
     "boss": [[0, 0], [5000, 0.55], [10000, 0.85], [14000, 1]],
     "quests_full": 45,
-    "greater_gems_full": 8,
+    "greater_gems_full": 15,
     "mastery_full": 3,
     "outfits_full": 60,
     "mounts_full": 50,

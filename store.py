@@ -89,7 +89,7 @@ class Store:
         return self.db.execute(
             """SELECT a.auction_id AS id, a.name, a.level, a.end, a.bid AS price,
                       a.bid_type, p.seen_at, p.value, p.low, p.high, p.confidence,
-                      p.similar_median
+                      p.similar_median, a.details
                FROM predictions p JOIN auctions a USING(auction_id)
                WHERE a.final=1 AND a.status='finished' AND a.bid IS NOT NULL
                ORDER BY a.end DESC LIMIT 500""").fetchall()

@@ -222,6 +222,28 @@ class MarketPriceTests(unittest.TestCase):
         self.assertIsNone(scoring.money(value, 9000, None, True, w, 15000)["market_bid"])
 
 
+class OwnSalesTests(unittest.TestCase):
+    """Wycena uczy się też z wyników aukcji zapisanych przez skaner."""
+
+    def test_only_complete_new_sales_are_added(self):
+        import sales
+        full = {"sword": 123, "charm_total": 9000, "boss_points": 4000,
+                "gems": [{"gem": "Greater Guardian Gem", "mods": []}, {"gem": "Lesser Guardian Gem", "mods": []}]}
+        def row(aid, **kw):
+            base = dict(auction_id=aid, name=f"K{aid}", level=800, world="Antica", end="2026-12-28T09:00:00+00:00",
+                        bid=15000, details=json.dumps(full))
+            return {**base, **kw}
+
+        class Fake:
+            def rows(self, where):
+                assert "Winning Bid" in where and "final=1" in where
+                return [row(1), row(2), row(3, details=json.dumps({"sword": 123})), row(4, bid=None)]
+
+        out = sales.own(Fake(), known={2})
+        self.assertEqual([s["id"] for s in out], [1])
+        self.assertEqual((out[0]["price"], out[0]["end"], out[0]["greater_gems"]), (15000, "2026-12-28", 1))
+
+
 class ModelDateTests(unittest.TestCase):
     def test_estimates_use_the_newest_price_level(self):
         import datetime as dt

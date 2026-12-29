@@ -312,10 +312,13 @@ function verdict(a) {
 }
 const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
 // To, co podnosi wartość poza liczbami: questy z itemami i brak kosztu transferu.
+// 2 duże gemy, 5 dużych gemów, 22 duże gemy
+const largeGems = n => n===1 ? "1 duży gem" : `${n} ${n%10>=2 && n%10<=4 && !(n%100>=12 && n%100<=14) ? "duże gemy" : "dużych gemów"}`;
 function perks(a) {
   const free = ["Soul War","Primal Ordeal"].filter(q => questState(a,q) === "Brak na liście");
   const out = [];
   if (free.length) out.push(free.map(q => q.replace(" Ordeal","")).join(" i ") + " do zrobienia");
+  if (a.greater_gems >= 10) out.push(largeGems(Number(a.greater_gems)));
   if (a.world === DATA.criteria?.target_world) out.push("Już na " + (a.world === "Celesta" ? "Celeście" : esc(a.world)));
   return out.length ? `<div class="perks">${out.map(x => `<span>${x}</span>`).join("")}</div>` : "";
 }
@@ -1226,7 +1229,7 @@ const COMPARE = [
   ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
   ["Limit z budżetu", a => offerCap(a), null], ["Level", a => a.level, "max"], ["Sword", a => a.sword, "max"],
   ["Magic", a => a.magic, "max"], ["Charm", a => a.charm, "max"], ["Boss points", a => a.boss, "max"],
-  ["Greater gems", a => a.greater_gems, "max"], ["Gemy", a => a.gems, "max"], ["Mastery", a => a.mastery, "max"],
+  ["Duże gemy", a => a.greater_gems, "max"], ["Gemy", a => a.gems, "max"], ["Mastery", a => a.mastery, "max"],
   ["Soul War",a=>questState(a,"Soul War"),null,esc], ["Primal",a=>questState(a,"Primal Ordeal"),null,esc], ["Quest lines", a => a.quests, null], ["Outfity", a => a.outfits, "max"], ["Mounty", a => a.mounts, "max"],
   ["Zgodność", a => a.transfer, null, v => esc(v)], ["Dane", a => a.confidence, null, v => esc(v)],
   ["Koniec za", a => endsIn(a), null, v => v],
@@ -1297,7 +1300,7 @@ function accuracyCard() {
     : `Przeciętnie wyceniamy o ${percent(Math.abs(s.bias))} ${s.bias > 0 ? "za wysoko" : "za nisko"}.`;
   const row = i => {
     const diff = i.price > 0 ? i.value / i.price - 1 : null;
-    return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a></td>
+    return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a>${i.greater_gems == null ? "" : `<br><small>${largeGems(Number(i.greater_gems))}</small>`}</td>
       <td>${tc(i.value)}</td><td><b>${tc(i.price)}</b>${i.sold ? "" : "<br><small>bez kupca</small>"}</td>
       <td>${i.sold && diff !== null ? `<span class="${Math.abs(diff) <= 0.2 ? "good" : "bad"}">${diff > 0.005 ? "+" : diff < -0.005 ? "−" : ""}${percent(Math.abs(diff))}</span>` : "–"}</td></tr>`;
   };
@@ -1314,7 +1317,7 @@ function marketView() {
   const key = ui.strong ? "sword123" : "all";
   const mine = DATA.closed || [];
   return `${accuracyCard()}<h2>Ceny historyczne</h2>
-    <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}. Bieżący miesiąc może być niepełny.</p>
+    <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}${m.own_sales ? `, do tego ${tc(m.own_sales)} nowszych sprzedaży z naszego skanera` : ""}. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
       <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>
     <div class="card"><h3>Mediana miesięczna, TC</h3>
