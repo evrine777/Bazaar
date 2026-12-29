@@ -6,7 +6,7 @@
 
 Gałąź ma zawsze jeden commit (repozytorium nie puchnie) i pliki:
 bazaar.db.gz (bieżący stan) oraz backup.db.gz (stan z poprzedniego dnia),
-a także data.json i flips.json z danymi dla dashboardu.
+a także data.json, flips.json i flip-results.json z danymi dla dashboardu.
 """
 
 import gzip
@@ -65,10 +65,11 @@ def restore(path=config.DB_PATH):
             continue
         if healthy(path):
             # Needed to flag failed attempts without replacing valid rows by an empty export.
-            previous = git("show", f"FETCH_HEAD:{DASHBOARD}", check=False)
-            if not previous.returncode:
-                with open(DASHBOARD, "wb") as file:
-                    file.write(previous.stdout)
+            for filename in (DASHBOARD, "flips.json"):
+                previous = git("show", f"FETCH_HEAD:{filename}", check=False)
+                if not previous.returncode:
+                    with open(filename, "wb") as file:
+                        file.write(previous.stdout)
             print(f"Przywrócono historię z {name}")
             return
     raise RuntimeError("Zapisana historia jest uszkodzona; przerywam, żeby jej nie nadpisać")
@@ -90,7 +91,7 @@ def save(path=config.DB_PATH):
         current = git("hash-object", "-w", "--stdin", data=gzip.compress(f.read())).stdout
     os.remove(copy)
     blobs = {"bazaar.db.gz": current.decode().strip()}
-    for name in (DASHBOARD, "flips.json"):
+    for name in (DASHBOARD, "flips.json", "flip-results.json"):
         if os.path.exists(name):
             with open(name, "rb") as f:
                 blobs[name] = git("hash-object", "-w", "--stdin",
@@ -99,7 +100,7 @@ def save(path=config.DB_PATH):
     before = ""
     if fetch():
         before = git("rev-parse", "FETCH_HEAD").stdout.decode().strip()
-        for name in (DASHBOARD, "flips.json"):
+        for name in (DASHBOARD, "flips.json", "flip-results.json"):
             if name not in blobs:  # przebieg bez eksportu nie kasuje ostatnich danych
                 old = git("rev-parse", "-q", "--verify", f"FETCH_HEAD:{name}", check=False)
                 if not old.returncode:

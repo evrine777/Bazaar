@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 
 import config
 import export
+import flip_results
 import sales
 from client import Blocked
 from live_feed import Feed, header, stamp, number, MAX_AGE
@@ -203,7 +204,8 @@ class Comparisons:
         ordered = sorted(prices.values())
         result = {"n": len(ordered), "sales_n": sold, "unsold_n": unsold}
         if len(ordered) >= MIN_N:
-            result.update(low=quartile(ordered, 1), mid=quartile(ordered, 2), high=quartile(ordered, 3))
+            result.update(low=quartile(ordered, 1), mid=quartile(ordered, 2), high=quartile(ordered, 3),
+                          peak=ordered[-1])
         return result
 
 
@@ -250,12 +252,20 @@ def publish(store, state, pause_hours):
     if until and stamp(until) > now:
         return
     try:
-        market = collect(Feed())
+        client = Feed()
+        market = collect(client)
     except Blocked:
         state.set("flip_pause", (datetime.now(timezone.utc) + timedelta(hours=pause_hours)).isoformat())
         raise
     if len(market["items"]) < .9 * market["total"]:
         raise ParseError("Za duże braki w odczycie")
     data = build(market, history(now), store.worlds())
+    try:
+        flip_results.update(store.db, data, client)
+    except Blocked:
+        state.set("flip_pause", (datetime.now(timezone.utc) + timedelta(hours=pause_hours)).isoformat())
+        print("::warning::Przerwa w odczycie wyników flipów po odmowie dostępu")
+    except Exception as exc:
+        print(f"::warning::Historia flipów bez aktualizacji ({type(exc).__name__})")
     export.write(data, "flips.json")
     print(f"Flipy: {len(data['rows'])} aukcji, {sum('mid' in r for r in data['rows'])} wycen.")
