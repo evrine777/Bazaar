@@ -169,7 +169,7 @@ if(input) {
     ui.filters={};
     ui.compact=false;
     const rows=live();
-    const pages = [ranking(),marketView(),compare(),watchList(),settings(),...rows.map(a=>detail(a.id))];
+    const pages = [ranking(),radarView(),marketView(),compare(),watchList(),settings(),...rows.map(a=>detail(a.id))];
     ui.compact=true;
     pages.push(ranking());
     location.hash="#wyceny";
@@ -186,7 +186,7 @@ if(input) {
     }
     for (const a of rows) {
       if (a.extra_cost!=null && a.bid!=null) assert.equal(total(a),a.bid+a.extra_cost);
-      if (a.transfer==="TAK" && a.max_bid!=null) assert.equal(bidLimit(a),a.max_bid);
+      if (a.transfer==="TAK" && a.max_bid!=null) assert.equal(bidLimit(a),Math.min(a.max_bid,a.market_bid??Infinity));
       if (a.waiting) assert.equal(a.extra_cost,wait?DATA.costs.transfer:DATA.costs.express_transfer);
       assert(card(a).includes(overall(a)));
       assert(compact(a).includes(overall(a)));

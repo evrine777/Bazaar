@@ -14,7 +14,23 @@ Skany idą co ok. 30 minut: po każdym przebiegu **Bazaar Hunter Live** (`hunter
 | `alerts.json` | progi alertów |
 
 ## Dashboard
-Prywatny panel jest hostowany w Sites i automatycznie czyta aktualny data.json z gałęzi bazaar-data. Link jest w rozmowie ChatGPT. Folder docs/ zawiera również wersję pod GitHub Pages. Budżet i obserwowane z panelu zostają na urządzeniu. Plik settings.json zawiera publiczne kryteria skanera. Na własnym komputerze po udanym skanie skopiuj data.json do docs/ i uruchom python -m http.server -d docs.
+[Bazaar Hunter](https://evrine777.github.io/Bazaar/) korzysta z GitHub Pages (folder `docs`) i czyta skany z gałęzi `bazaar-data`. Osobna kopia w Sites wymaga oddzielnej aktualizacji kodu. Na własnym komputerze skopiuj pliki `data.json`, `flips.json` i `flip-results.json` do `docs/` i uruchom `python -m http.server -d docs`.
+
+### Radar i ustawienia
+
+[Radar](https://evrine777.github.io/Bazaar/#radar) pokazuje trzy pierwsze propozycje, aukcje kończące się do 6 godzin, nowości i zmiany bidów w ciągu 24 godzin. Radar uwzględnia budżet z transferem. Pozostałe filtry rankingu są niezależne. Domyślne preferencje „Mój EK” to poziom 800–900, sword 123+ i 10 000 charm points. Przy takim samym werdykcie i dopasowaniu rozstrzygają najpierw boss points. Brak questu na liście wymaga sprawdzenia nagrody. Profil nie zmienia prognoz.
+
+W [Ustawieniach](https://evrine777.github.io/Bazaar/#settings) możesz otwierać Radar na start, zapisać wyszukiwanie i pobrać prywatną kopię JSON. Zawiera m.in. budżet, obserwowane, profile, lokalne wyceny i transakcje. Zapis dotyczy jednej przeglądarki. Plik jest niezaszyfrowany. Nie publikuj go w repozytorium. Import łączy obserwowane i profile, chroni nowsze transakcje i sprawdza ID, nazwę oraz koniec aukcji przy wycenach. Publiczny `settings.json` steruje skanerem i Discordem.
+
+### Flipy
+
+- [Trwające](https://evrine777.github.io/Bazaar/#flipy) pokazują wejście, wycenę, limit zakupu i symulację odsprzedaży. Maksymalny zakup to niższa z kwot budżetu i przychodu po prowizji, wystawieniu, pozostałych kosztach i odjęciu wymaganego zysku. Domyślna podstawa to Q1. Można wybrać medianę. Q3 to górny kwartyl, a najwyższa zaobserwowana sprzedaż jest podana osobno po rozwinięciu. Odsetek z kupcem pokazujemy od 10 porównywalnych aukcji. Niesprzedane oferty nie podbijają wyceny.
+- [Zakończone](https://evrine777.github.io/Bazaar/#flipy/wyniki) przechowują wyniki do 14 dni. Historia zaczyna się od skanów dostępnych przy wdrożeniu. `flip_results.py` zapisuje ostatnią dostępną wycenę sprzed końca do SQLite. Wyniki weryfikuje z Exiva Trade i miejscowego archiwum tibiagram. Sprawdza do 16 wyników online na przebieg, więc część czeka. Po trzech dniach bez potwierdzenia pozostaje „Bez wyniku”. Zniknięcie z listy albo ostatni bid nie ustalają finału. Limit jest symulacją według bieżących ustawień. Finał plus 1 TC nie gwarantuje wygranej. Przy aukcji bez ofert symulacja używa minimum.
+- [Moje flipy](https://evrine777.github.io/Bazaar/#flipy/moje) to lokalny rejestr potwierdzonych przez użytkownika zakupów. Wpisz cenę zakupu, cel netto, liczbę wystawień i koszty dodatkowe. Cena na zero i cena na cel uwzględniają 50 TC za wystawienie i prowizję 12% zaokrąglaną w dół. Dopiero uzupełnienie faktycznej ceny odsprzedaży wlicza transakcję do łącznego zysku. Rejestr nie składa ofert ani nie łączy się z kontem w grze.
+
+### Sprawdzian wyceny
+
+[Rynek](https://evrine777.github.io/Bazaar/#market) porównuje zapisane prognozy ze sprzedażami. Wybierz okres i grupę postaci. Osobny test porównuje mediany podobnych sprzedaży na wspólnej próbie, z użyciem wyłącznie wcześniejszych dni. Wariant ważony pozostaje eksperymentem. Zasięg dodatkowego zbioru danych EK i braki opisów są pokazane osobno.
 
 ### Zmiany w rankingu
 [Zmiany](https://evrine777.github.io/Bazaar/#zmiany) obejmują aktywne aukcje EK z ostatnich 24 godzin lub 7 dni. „Nowa w skanerze” oznacza pierwszy odczyt. Godziny dotyczą zapisów skanera. Zdarzenia pomiędzy odczytami mogą nie być widoczne. Dostępne zakresy to wszystkie EK, aukcje zgodne z lokalnymi filtrami rankingu i obserwowane.
@@ -33,17 +49,17 @@ Przy cenach widocznych po zalogowaniu możesz wkleić kwotę w szczegółach pos
 
 ## Jak czytać ranking
 
-- Ranking w domyślnej kolejności dzieli aukcje na **Warto licytować**, **Do sprawdzenia** i **Za drogie**. Filtry i sortowanie są w rozwijanej sekcji nad listą.
+- Ranking w domyślnej kolejności dzieli aukcje na **Warto licytować**, **W cenie rynkowej**, **Do sprawdzenia** i **Poza limitem**. Filtry i sortowanie są w rozwijanej sekcji nad listą.
 - Panel pokazuje wartość na świecie postaci i szacowaną wartość na Celeście. Limit bidu i różnica do wyceny liczą się od niższej z nich. Wartość po przeniesieniu to szacunek modelu, nie cena transakcji.
-- **Limit bidu** uwzględnia wycenę, margines bezpieczeństwa i wybrany transfer. Gdy budżet po odjęciu transferu jest niższy, to on wyznacza limit. **Zapas** to limit pomniejszony o ostatni bid lub minimum.
-- **W limicie** pokazuje, które oferty z ostatniego skanu mieszczą się w limicie bidu. **Do 24 h** filtruje po końcu aukcji. **Express** pokazuje postacie, które po zakupie wymagają droższego transferu. W trybie oczekiwania ta sama grupa ma nazwę **Czekanie**.
+- **Limit bidu** uwzględnia wycenę, margines bezpieczeństwa i wybrany transfer oraz nie przekracza dostępnego progu rynkowego. Gdy budżet po odjęciu transferu jest niższy, to on wyznacza limit. **Zapas** to limit pomniejszony o ostatni bid lub minimum.
+- **Okazje** wymagają dodatniego zapasu, świeżej ceny, potwierdzonego kosztu transferu i odpowiednich danych. Wycena ponad 15% wyższa od mediany podobnych sprzedaży wymaga sprawdzenia. Cena może mieć do 4 godzin, w ostatnich 6 godzinach do 90 minut, a w ostatniej godzinie do 30 minut. Nowe okazje na Discordzie wymagają dodatkowo 45 punktów w aktualnej konfiguracji. **Do 24 h** filtruje po końcu aukcji. **Express** pokazuje postacie, które po zakupie wymagają droższego transferu. W trybie oczekiwania ta sama grupa ma nazwę **Czekanie**.
 - Widok listy i kart, filtry, obserwowane i budżet są zapisywane lokalnie. Odświeżenie strony pobiera ostatni zapisany skan. Nie wywołuje nowego przebiegu na GitHubie.
 - Po zakończeniu aukcji **Brak wyniku** oznacza brak potwierdzonej sprzedaży, anulowania lub informacji o braku ofert. W takim przypadku panel nie podaje ceny końcowej.
 - Alerty o postaciach bez wyceny mają oddzielne oznaczenie **Do sprawdzenia**. Dotychczasowe progi w `alerts.json` pozostają bez zmian.
 
 ## Testy
 
-Uruchom `python -m unittest -q` i `node tests/dashboard.cjs`. Aby sprawdzić też wszystkie widoki na danych konkretnego skanu, wywołaj `node tests/dashboard.cjs data.json`. Testy widoków nie wysyłają wiadomości i nie wymagają danych logowania.
+Uruchom `python -m unittest -q` oraz `for f in tests/*.cjs; do node "$f" || exit 1; done`. Dane historyczne sprawdzisz przez `node tests/flip-log.cjs flip-results.json`. Aby sprawdzić też wszystkie widoki na danych konkretnego skanu, wywołaj `node tests/dashboard.cjs data.json`. Testy widoków nie wysyłają wiadomości i nie wymagają danych logowania.
 
 ## Kiedy przenosisz postać
 - **Po zakupie** to domyślny wariant w panelu i na Discordzie. Koszt wynosi 0 TC na świecie docelowym, 750 TC w przypadku transferu zwykłego lub 1500 TC, gdy po zakończeniu aukcji nadal obowiązuje blokada. Kwoty pochodzą z pliku `weights.json`.

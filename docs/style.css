@@ -396,3 +396,111 @@ table.compare{table-layout:fixed;width:100%}
   .options{gap:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Radar, saved searches and forecast checks */
+.layout{grid-template-columns:repeat(5,minmax(0,1fr))}
+.layout button,.layout .pricesLink{min-height:42px}
+.layout .pricesLink[href="#radar"].selected{background:#393223;color:var(--accent)}
+@media(max-width:510px),(min-width:760px) and (max-width:1030px){
+  .layout svg{display:none}
+  .layout button,.layout .pricesLink{font-size:13px;padding:2px;gap:0}
+}
+@media(max-width:359px){.layout button,.layout .pricesLink{font-size:12px}.layout{gap:1px}}
+.verdictRow{align-items:center;gap:8px;flex-wrap:wrap}
+.verdictRow .stamp{color:var(--dim);font-size:12px}
+.verdictRow .status{font-size:14px;min-width:150px}
+.tone-check .rail .dot{background:var(--warn)}
+.radarPrefs{padding:10px 15px;margin-bottom:4px}
+.radarPrefs summary small{display:block;color:var(--dim);font-weight:500;line-height:1.55;font-size:13px}
+.radarPrefs summary span{flex:none}
+.radarPrefs .row{margin-top:12px}
+.radarPrefs .modeBox{margin:14px 0 0}
+.radarPrefs input[type=number]{margin-top:4px}
+.radarTools,.matchHead,.rAlert{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.radarTools{margin:0 2px 6px}
+.radarTools .check{font-size:13px}
+.radar h2{margin-bottom:4px}
+.radar .hint{margin:4px 0 12px}
+.radar .grid{margin:10px 0 14px}
+.radarCard{border:1px solid var(--line);position:relative;padding:15px;display:flex;flex-direction:column}
+.radarCard .name{display:inline-block}
+.radarCard.tone-yes{border-color:#2d755b}
+.radarCard.tone-fair{border-color:#776234}
+.radarCard .head{gap:6px}
+.rEnd{min-width:max-content;text-align:right;font-size:15px}
+.rEnd small,.rCosts small,.rRoute,.rQuest{display:block;color:var(--dim);font-size:12px;font-weight:500}
+.fitGrid,.rCosts,.summaryStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.fitGrid{background:var(--sunk);padding:10px 8px;border-radius:12px;margin:12px 0 4px;gap:0}
+.fitGrid>div{text-align:center}
+.fitGrid>div+div{border-left:1px solid var(--line)}
+.fitGrid span,.summaryStats span{display:block;font-size:12px;color:var(--dim)}
+.fitGrid b{font:650 16px/1.35 var(--num);white-space:nowrap}
+.fitGrid b.miss{color:var(--warn)}
+.fitGrid b.miss small{font-size:11px}
+.rCosts{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:10px 0 2px}
+.rCosts>div:nth-child(2){text-align:center}
+.rCosts>div:last-child{text-align:right}
+.rCosts b{font:700 17px/1.5 var(--num);letter-spacing:-.3px}
+.rLimit b{color:var(--accent)}
+.rRoute{margin-bottom:9px}
+.rAlert{border-top:1px solid var(--line);padding-top:6px}
+.rAlert a,.matchHead a{display:inline-flex;align-items:center;font-size:14px;min-height:42px;text-decoration:none;font-weight:600}
+.rAlert .status{font-size:13px;padding:6px 9px;max-width:100%}
+.rQuest{margin:3px 0 0}
+.rMore{width:100%;margin-bottom:8px}
+.matchHead h3{margin:0}
+.myMatch .fitGrid{margin-top:4px}
+.presetRows>div{display:flex;gap:8px;margin-bottom:6px}
+.presetRows button:first-child{flex:1;justify-content:flex-start;overflow-wrap:anywhere;text-align:left;background:var(--sunk);color:var(--blue)}
+.presetRows button:last-child{background:transparent;color:var(--dim)}
+.presets{margin-bottom:10px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.presets summary{color:var(--blue);font-size:14px;font-weight:600;line-height:44px}
+.presets .row{margin-bottom:8px}
+.presets .row button{flex:none}
+.presets input{min-width:0}
+#flip-root .presets{margin:8px 0}
+#flip-root .presets input{margin-top:0}
+.portable .row{margin-top:14px}
+.portable [role=status]:not(:empty){margin-top:10px;color:var(--accent)}
+.accuracyFilters{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-bottom:14px}
+.accuracyFilters label{min-width:0}
+.accuracyFilters select{margin-top:5px}
+.summaryStats{grid-template-columns:repeat(3,minmax(0,1fr));background:var(--sunk);border-radius:12px;padding:12px 4px;margin:0 0 10px}
+.summaryStats>div{text-align:center}
+.summaryStats>div+div{border-left:1px solid var(--line)}
+.summaryStats b{font:700 21px/1.4 var(--num)}
+.evalLine{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:12px 0;font-size:13px}
+.evalLine div{grid-column:1/-1;background:var(--sunk);height:6px;border-radius:6px;overflow:hidden}
+.evalLine i{height:100%;display:block;border-radius:6px}
+.accuracy .scroll{margin-top:10px}
+.accuracy td.who small{display:block;color:var(--dim);font-size:11px}
+.accuracy td.who{overflow-wrap:anywhere}
+.accuracy [data-more-results]{width:100%;margin:12px 0 0}
+.archiveAge{max-width:760px;margin:0 auto 10px;font-size:13px}
+@media(max-width:480px){
+  .accuracy{padding:12px}
+  .accuracy th,.accuracy td{font-size:12px;padding:9px 5px}
+  .accuracyFilters select{padding-inline:7px 25px;font-size:14px}
+  .accuracy td.who{min-width:76px}
+  .summaryStats b{font-size:18px}
+  .summaryStats span{font-size:11px}
+  .radarPrefs summary small{font-size:12px}
+  .radar .hint{font-size:12px}
+}
+@media(max-width:375px){
+  .radarCard{padding:12px}
+  .rCosts b{font-size:15px}
+  .fitGrid b{font-size:14px}
+  .rAlert .status{font-size:12px;padding:5px}
+  .radarTools{gap:0}
+  .radarTools .check,.radarTools span{font-size:12px}
+  .radarPrefs{padding:10px}
+  .radarPrefs summary span{font-size:12px!important}
+}
+@media(min-width:760px){
+  .radarPrefs:not([open]) summary div{display:flex;gap:16px;align-items:center}
+  .radar .form{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .radarGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .presets .row,.presetRows{max-width:620px}
+}
+@media(min-width:1070px){.radarGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}

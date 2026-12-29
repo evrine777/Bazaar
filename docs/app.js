@@ -53,6 +53,7 @@ function validScan(data) {
   return true;
 }
 
+const snapshotTime = d => Date.parse(d?.status?.attempt_at || d?.generated_at);
 async function readData(url) {
   const request = new AbortController();
   const timer = setTimeout(() => request.abort(), 12000);
@@ -66,7 +67,7 @@ async function readData(url) {
         verifiedPro.set(a.id,{at:a.exevo_quote.at,end:a.end_utc,name:a.name});
       else if(a.exevo_quote?.tc) verifiedPro.delete(a.id);
     }
-    if (!DATA || Date.parse(data.generated_at) >= Date.parse(DATA.generated_at)) DATA = data;
+    if (!DATA || snapshotTime(data) >= snapshotTime(DATA)) DATA = data;
   } finally { clearTimeout(timer); }
 }
 
@@ -218,6 +219,7 @@ function characterData(a) {
 
 
 const SORTS = {
+  fit: ["Mój EK · dopasowanie", (a,b)=>fitOrder(a,b)],
   score: ["Ocena", (a, b) => b.score - a.score],
   room: ["Zapas do limitu", (a,b) => (room(b)??-Infinity)-(room(a)??-Infinity)],
   gap: ["Różnica %", (a, b) => (b.gap_pct ?? -1e9) - (a.gap_pct ?? -1e9)],
@@ -264,27 +266,39 @@ function compareButton(id) {
 // Wspólny limit dla rankingu, porównywarki i szczegółów.
 // Nie wyznaczamy progu zakupu, gdy brakuje wyceny lub potwierdzonego transferu.
 function bidLimit(a) {
-  if (a.transfer !== "TAK" || a.extra_cost == null || a.max_bid == null || a.value == null) return null;
-  return Math.min(a.max_bid, offerCap(a) ?? Infinity);
+  if (a.transfer !== "TAK" || ["unknown","blocked"].includes(a.transfer_kind) || a.extra_cost == null || a.max_bid == null || a.value == null) return null;
+  return Math.min(a.max_bid, a.market_bid ?? Infinity, offerCap(a) ?? Infinity);
 }
 const room = a => bidLimit(a) == null || a.bid == null ? null : bidLimit(a) - a.bid;
 const underMax = a => room(a) != null && room(a) >= 0;
 // Druga kwota: ile wychodzi z cen podobnych sprzedanych postaci po odjęciu transferu.
-const marketLimit = a => bidLimit(a) == null || a.market_bid == null ? null : Math.min(a.market_bid, offerCap(a) ?? Infinity);
+const marketLimit = a => bidLimit(a) == null ? null : (a.market_bid ?? null);
 const fairPrice = a => room(a) != null && room(a) < 0 && marketLimit(a) != null && a.bid <= marketLimit(a);
-const stale = t => !Number.isFinite(Date.parse(t)) || Date.now() - Date.parse(t) > 4 * 3600000;
-const sourceOld = a => stale(a.source_at) || !DATA.status.fresh || stale(DATA.status.last_ok);
+const policy = () => ({premium_pct:15, scan_minutes:90, price_minutes:240, last_6h_minutes:90, last_hour_minutes:30, min_score:45, ...DATA?.policy});
+function priceAgeLimit(end, now=Date.now()) {
+  const hours=(Date.parse(end)-now)/3600000, p=policy();
+  return 60000*(hours<=1?p.last_hour_minutes:hours<=6?p.last_6h_minutes:p.price_minutes);
+}
+const stale = (t,limit) => !Number.isFinite(Date.parse(t)) || Date.parse(t)-Date.now()>600000 || Date.now()-Date.parse(t)>limit;
+const sourceOld = a => !!loadError || !DATA.status.fresh || stale(a.source_at,priceAgeLimit(a.end_utc)) ||
+  stale(DATA.status.last_ok,policy().scan_minutes*60000);
+function priceStamp(a){
+  const at=Date.parse(a.source_at);
+  if(!Number.isFinite(at)) return "Brak godziny odczytu";
+  const mins=Math.max(0,Math.floor((Date.now()-at)/60000));
+  return "Cena z "+(mins>=1440||day(at)!==day(Date.now())?when(at):scanTime(at));
+}
 const soon = a => Date.parse(a.end_utc) - Date.now() <= 86400000;
 const endsIn = a => `<time datetime="${esc(a.end_utc)}" data-ends="${esc(a.end_utc)}" class="${soon(a)?"warn":""}">${left(a.end_utc)}</time>`;
-const cheaper = a => offerCap(a) != null && a.max_bid != null && offerCap(a) < a.max_bid;
+const cheaper = a => offerCap(a) != null && a.max_bid != null && offerCap(a) < Math.min(a.max_bid, a.market_bid ?? Infinity);
 const stat = (title, value) => `<span>${title} <b>${value == null ? "–" : tc(value)}</b></span>`;
 const mainStats = a => `<div class="stats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
 const priceType = a => a.bid_type === "Current Bid" ? "Bid" : "Minimum";
 const noBids = a => a.bid_type === "Minimum Bid" ? "bez ofert" : "";
 // Próg sprawdzony na archiwum: wycena ponad 15% nad podobnymi częściej bywała mocno zawyżona.
-const UNCERTAIN = 0.15;
+
 const above = a => a.value != null && a.similar?.median > 0 ? a.value / a.similar.median - 1 : null;
-const uncertain = a => above(a) > UNCERTAIN;
+const uncertain = a => a.value!=null && a.similar?.median>0 && 100*a.value > (100+policy().premium_pct)*a.similar.median;
 function similarInfo(a) {
   const parts = [];
   if (a.similar) parts.push(`sprzedane za <b>${coins(a.similar.median)}</b> <small>(${tc(a.similar.n)}${a.similar.days ? `, ${tc(a.similar.days)} dni` : ""})</small>`);
@@ -308,6 +322,7 @@ function verdict(a) {
     ? ["no",`${coins(a.bid - marketLimit(a))} ponad rynek`] : ["no",`${coins(-room(a))} ponad limit`];
   if (sourceOld(a)) return ["check","Sprawdź aktualną cenę"];
   if (room(a) === 0) return ["check","Na granicy limitu"];
+  if (a.confidence === "słaba") return ["check","Słabe oparcie w danych"];
   return uncertain(a) ? ["check",`Zapas ${coins(room(a))} · niepewny`] : ["yes",`Zapas ${coins(room(a))}`];
 }
 const statusLine = a => { const [tone, label] = verdict(a); return `<span class="status ${tone}">${label}</span>`; };
@@ -317,7 +332,7 @@ const largeGems = n => n===1 ? "1 duży gem" : `${n} ${n%10>=2 && n%10<=4 && !(n
 function perks(a) {
   const free = ["Soul War","Primal Ordeal"].filter(q => questState(a,q) === "Brak na liście");
   const out = [];
-  if (free.length) out.push(free.map(q => q.replace(" Ordeal","")).join(" i ") + " do zrobienia");
+  if (free.length) out.push(free.map(q => q.replace(" Ordeal","")).join(" i ") + " · sprawdź nagrodę");
   if (a.greater_gems >= 10) out.push(largeGems(Number(a.greater_gems)));
   if (a.world === DATA.criteria?.target_world) out.push("Już na " + (a.world === "Celesta" ? "Celeście" : esc(a.world)));
   return out.length ? `<div class="perks">${out.map(x => `<span>${x}</span>`).join("")}</div>` : "";
@@ -325,7 +340,7 @@ function perks(a) {
 function flags(a) {
   const out = [];
   if (a.value == null && a.reason) out.push(esc(a.reason));
-  if (a.value != null && a.confidence === "słaba") out.push("Niska pewność wyceny");
+  if (a.value != null && a.confidence === "słaba") out.push("Mało porównań lub rozbieżne ceny");
   if (!a.wiki_at) out.push("Niepełny opis postaci");
   if (a.store_items >= 50) out.push("Bardzo dużo rzeczy ze store: tu wycena myli się bardziej, często w dół");
   if (sourceOld(a)) out.push(a.source_at ? "Cena z "+when(a.source_at) : "Brak daty odczytu ceny");
@@ -352,8 +367,8 @@ function decision(a) {
     <div class="marketBox"><small>Rynkowo do</small><b>${coinsBig(market)}</b>${market == null ? "" : `<em>${a.similar ? "model i " + tc(a.similar.n) + " podobnych" : "z modelu, mało podobnych"}</em>`}</div></div>
     <div class="priceRow"><span>${a.bid_type === "Current Bid" ? "Teraz" : "Minimum"}${noBids(a) ? ` <em class="nobids">${noBids(a)}</em>` : ""}</span><b>${coinsBig(a.bid)}</b></div>
     ${rail(a)}
-    <div class="verdictRow">${statusLine(a)}</div>
-    ${market != null && market < limit ? `<p class="doubtLine">Podobne szły taniej niż nasz limit okazji. Celuj w niższą kwotę.</p>` : ""}`;
+    <div class="verdictRow"><small class="stamp">${priceStamp(a)}</small>${statusLine(a)}</div>
+    ${market != null && market < a.max_bid && !cheaper(a) ? `<p class="doubtLine">Podobne postacie obniżyły limit. Celuj w niższą z obu kwot.</p>` : ""}`;
 }
 // Za ile aukcja pewnie pójdzie (świat postaci), niezależnie od tego, ile warto Ci dać.
 // Na archiwum: knighty 680-800 ze swordem 125+ szły od czerwca drożej niż szacunek modelu.
@@ -361,10 +376,12 @@ const highSword = a => a.sword >= 125 && a.level <= 800;
 function forecast(a) {
   if (a.value == null) return "";
   const passed = a.bid != null && a.bid > a.value;
-  const note = passed ? `Bid już przekroczył nasz szacunek ${coins(a.value)}.`
-    : `6 na 10 takich aukcji kończy się między ${tc(a.value_low)} a ${coins(a.value_high)}.`;
+  const isOffer=passed && a.bid_type==="Current Bid";
+  const note = passed ? (isOffer ? `Bid jest powyżej prognozy ${coins(a.value)}.` :
+    `Minimum ${coins(a.bid)} jest powyżej prognozy. Brak potwierdzonej oferty.`)
+    : `Przedział z testu historycznego · ${tc(a.value_low)} do ${coins(a.value_high)}.`;
   return `<div class="forecast"><div><span>Przewidywana cena na aukcji</span>
-    <b>${passed ? "powyżej " + coins(a.bid) : "ok. " + coins(a.value)}</b></div>
+    <b>${isOffer ? "co najmniej " + coins(a.bid) : "ok. " + coins(a.value)}</b></div>
     <p>${note}${highSword(a) ? " Wysoki sword przy tym levelu: ostatnio takie postacie często szły drożej." : ""}</p></div>`;
 }
 // Wartość po przeniesieniu na świat docelowy (na własnym świecie pokazuje ją prognoza wyżej).
@@ -972,7 +989,7 @@ function compact(a) {
     a.extra_cost==null?"Koszt nieznany":`${kind(a)} +${coins(a.extra_cost)}`;
   return `<article class="compact tone-${verdict(a)[0]}" data-aid="${Number(a.id)}">
     <a class="shortRow" href="#a/${Number(a.id)}">
-      <span class="person"><strong>${esc(a.name)}</strong><small>${Number(a.level)} lvl · ${esc(a.world)}</small></span>
+      <span class="person"><strong>${esc(a.name)}</strong><small>${Number(a.level)} lvl · ${esc(a.world)} · ${priceStamp(a).toLowerCase()}</small></span>
       <span class="shortStats">${skill("Sword",a.sword)}${skill("Charm",a.charm)}${skill("Boss",a.boss)}</span>
       <span class="shortCost"><small>${priceType(a)}</small><strong>${coins(a.bid)}</strong></span>
       <span class="shortLimit"><small>Okazja do</small><strong>${coins(bidLimit(a))}</strong></span>
@@ -1006,7 +1023,7 @@ function group(a) {
 const GROUPS = [["worth", "Warto licytować", "Okazja: cena mieści się w ostrożnym limicie."],
   ["fair", "W cenie rynkowej", "Nie okazja, ale cena nie przekracza typowej wartości."],
   ["check", "Do sprawdzenia", "Cena na granicy, niepewna wycena lub niepełne dane."],
-  ["over", "Za drogie", "Cena jest powyżej obu kwot."]];
+  ["over", "Poza limitem", "Przekroczony limit, budżet lub niedostępny transfer."]];
 
 // Zdarzenia obejmują aktywne EK. Godzina to odczyt, nie chwila licytacji.
 const activity={kind:"all",hours:24,scope:"all"};
@@ -1031,11 +1048,118 @@ function movements(rows,hours,now=Date.now()){
   }
   return events.sort((x,y)=>y.time-x.time || x.a.name.localeCompare(y.a.name,"pl"));
 }
+// Personal criteria are soft preferences. They do not train the model or alter a price.
+const EK_DEFAULT={min:800,max:900,sword:123,charm:10000,boss:0};
+const radar={tab:"top", profile:load_("ek",EK_DEFAULT), all:false, only:false};
+const homeRadar=()=>load_("homeRadar",false)===true;
+function fit(a,profile=radar.profile){
+  const checks=[
+    ["Level",a.level,a.level>=profile.min && a.level<=profile.max],
+    ["Sword",a.sword,a.sword>=profile.sword],
+    ["Charm",a.charm,a.charm>=profile.charm],
+    ["Boss",a.boss,profile.boss>0?a.boss>=profile.boss:null]
+  ];
+  const passed=checks.filter(i=>i[2]===true).length, required=checks.filter(i=>i[2]!==null).length;
+  return {checks,passed,required,match:passed===required};
+}
+function fitOrder(a,b){
+  return fit(b).passed-fit(a).passed || (b.boss??-1)-(a.boss??-1) ||
+    (b.sword??-1)-(a.sword??-1) || (b.charm??-1)-(a.charm??-1) || SORTS.end[1](a,b);
+}
+function profileForm(){
+  const p=radar.profile;
+  const field=(k,title,max,min=0)=>`<label>${title}<input type="number" inputmode="numeric" name="${k}" min="${min}" max="${max}" required value="${Number(p[k])}"></label>`;
+  return `<form id="ekPrefs">
+    <div class="form">${field("min","Level od",5000,1)}${field("max","Level do",5000,1)}
+    ${field("sword","Sword od",200)}${field("charm","Charm od",1000000)}${field("boss","Boss od (0 = dowolnie)",1000000)}
+    <label>Budżet z transferem (TC)<input type="number" name="budget" inputmode="numeric" min="1" max="9999999" placeholder="Bez limitu" value="${budget()??""}"></label></div>
+    <p class="hint">Mój EK pokazuje liczbę spełnionych kryteriów. Przy remisie wyżej jest postać z większą liczbą boss points. Budżet i tryb transferu są wspólne z rankingiem.</p>
+    <p class="hint">Skaner obejmuje lvl ${tc(DATA.criteria.level_from)}–${tc(DATA.criteria.level_to)}, sword ${tc(DATA.criteria.min_sword)}+.</p>
+    <p data-pref-error class="bad small" role="alert"></p>
+    <div class="row wrap"><button type="submit" class="primary">Zapisz profil</button><button type="button" data-ek-reset>Przywróć kryteria</button></div></form>`;
+}
+function fitGrid(a){
+  const info=fit(a);
+  return `<div class="fitGrid">${info.checks.map(([k,v,ok])=>
+    `<div><span>${k}</span><b class="${ok===false?"miss":""}">${v==null?"–":tc(v)}${ok===false&&v!=null?'<small aria-label="poza kryterium"> *</small>':""}</b></div>`).join("")}</div>`;
+}
+function questOpportunity(a){
+  const names=["Soul War","Primal Ordeal"];
+  const absent=names.filter(q=>questState(a,q)==="Brak na liście");
+  const unknown=names.filter(q=>questState(a,q)==="Brak danych");
+  const label=xs=>xs.map(q=>q.replace(" Ordeal","")).join(" i ");
+  return [absent.length?label(absent)+" poza listą · sprawdź nagrodę":"",
+    unknown.length?label(unknown)+" · brak danych":""].filter(Boolean).join(" / ");
+}
+function personalDetail(a){
+  const f=fit(a);
+  const missing=f.checks.filter(row=>row[2]===false).map(row=>row[0].toLowerCase());
+  return `<section class="card myMatch"><div class="matchHead"><h3>Mój EK · ${f.passed}/${f.required}</h3><a href="#radar">Radar</a></div>
+    ${fitGrid(a)}
+    <p class="hint">${missing.length?"Poza preferencjami lub brak danych · "+missing.join(", "):"Spełnia wybrane kryteria postaci."}</p>
+    <p class="hint">${questOpportunity(a)||"Soul War i Primal są na liście ukończonych."}</p></section>`;
+}
+function radarSets(now=Date.now()){
+  const rows=live().filter(a=>budget()==null || (total(a)!=null && total(a)<=budget()));
+  const clean=rows.filter(a=>a.transfer==="TAK" && a.extra_cost!=null && a.bid!=null);
+  const matching=clean.filter(a=>fit(a).match);
+  const scope=radar.only?matching:rows;
+  const rank={worth:0,fair:1,check:2,over:3};
+  const picks=(radar.only?matching.slice():clean.filter(a=>group(a)!=="over"))
+    .sort((a,b)=>rank[group(a)]-rank[group(b)] || fitOrder(a,b));
+  const ending=scope.filter(a=>Date.parse(a.end_utc)-now<=21600000).sort(SORTS.end[1]);
+  const fresh=scope.filter(a=>Date.parse(a.first_seen)>=now-86400000 && Date.parse(a.first_seen)<=now)
+    .sort((a,b)=>Date.parse(b.first_seen)-Date.parse(a.first_seen));
+  const moves=movements(scope,24,now).filter(e=>e.kind==="bid").sort((a,b)=>Math.abs(b.delta)-Math.abs(a.delta)||b.time-a.time);
+  return {top:picks,ending,fresh,moves,matching:matching.sort(fitOrder)};
+}
+function radarCard(a){
+  const f=fit(a),tone=verdict(a)[0],quest=questOpportunity(a);
+  const route=routeText(a), label=a.transfer==="TAK"?"Razem":"Koszt";
+  const stat=(l,v,cls="")=>`<div class="${cls}"><small>${l}</small><b>${coins(v)}</b></div>`;
+  return `<article class="card radarCard tone-${tone}" data-aid="${Number(a.id)}">
+    <div class="head"><div class="who"><a class="name" href="#a/${a.id}">${esc(a.name)}</a>
+      <div class="sub">${esc(a.world)} · Mój EK ${f.passed}/${f.required}</div></div>
+      <div class="rEnd"><small>Koniec za</small>${endsIn(a)}</div>${starButton(a.id)}</div>
+    ${fitGrid(a)}
+    <div class="rCosts">${stat(priceType(a),a.bid)}${stat(label,total(a))}${stat("Limit bidu",bidLimit(a),"rLimit")}</div>
+    <div class="rRoute">${route} · ${priceStamp(a).toLowerCase()}</div>
+    <div class="rAlert">${statusLine(a)}<a href="#a/${a.id}" aria-label="Szczegóły ${esc(a.name)}">Szczegóły ›</a></div>
+    ${quest?`<p class="rQuest">${quest}</p>`:""}
+  </article>`;
+}
+function radarView(){
+  const sets=radarSets(), p=radar.profile;
+  const labels={top:"Kandydaci",ending:"Do 6 h",fresh:"Nowe 24 h",moves:"Bidy 24 h"};
+  const titles={top:"Najlepsze w limicie lub w cenie rynkowej",ending:"Najbliższy koniec",fresh:"Nowe w skanerze",moves:"Największe zmiany bidów"};
+  const tab=radar.tab, all=sets[tab], shown=all.slice(0,radar.all?all.length:tab==="top"?3:12);
+  const n=tab==="top"?shown.filter(a=>group(a)==="worth").length:0;
+  const link=(name,id)=>`<button data-radar="${id}" class="metric" aria-pressed="${tab===id}"><span>${name}</span><b>${sets[id].length}</b></button>`;
+  const tabHead=tab==="top"?(radar.all?"Kandydaci":"Top "+Math.min(3,all.length))+" · "+n+" "+(n===1?"okazja":n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14)?"okazje":"okazji"):titles[tab];
+  return `<section class="controls">
+    <div class="metrics four" aria-label="Widok radaru">${Object.entries(labels).map(([k,v])=>link(v,k)).join("")}</div>
+    ${rankingViews()}</section>
+    <section class="radar">
+    <details class="card fold radarPrefs"><summary><div>Mój EK <small>${p.min}–${p.max} lvl · sw ${p.sword}+ · ${tc(p.charm)} CP${p.boss?" · "+tc(p.boss)+" BP":""}</small></div><span>${budget()==null?"Bez limitu":coins(budget())}</span></summary>
+      ${profileForm()}${priceMode()}
+      <label class="check"><input type="checkbox" data-home-radar ${homeRadar()?"checked":""}>Otwieraj Radar na start</label>
+    </details>
+    <div class="radarTools"><label class="check"><input type="checkbox" data-fit-only ${radar.only?"checked":""}>Tylko pełne dopasowanie (${sets.matching.length})</label>
+      <span class="dim small">${ui.wait?"Mogę poczekać":"Po zakupie"}</span></div>
+    <h2>${all.length?tabHead:labels[tab]}</h2>
+    ${tab==="top"?`<p class="hint">${radar.only?"Pełne dopasowanie obejmuje też drogie aukcje.":"Najpierw okazje. * oznacza wynik poza profilem."}</p>`:""}
+    ${shown.length?tab==="moves"?shown.map(movement).join(""):`<div class="grid radarGrid">${shown.map(radarCard).join("")}</div>`:empty("Brak wyników w tym widoku. <a href='#ranking'>Zobacz ranking</a>")}
+    ${all.length>(tab==="top"?3:12)?`<button class="rMore" data-radar-more>${radar.all?"Zwiń":"Pokaż wszystkie ("+all.length+")"}</button>`:""}
+    <p class="hint">Radar korzysta z całego skanu i Twojego budżetu. Pozostałe filtry rankingu nie ograniczają tego widoku.</p>
+    </section>`;
+}
+
 function rankingViews(){
-  const prices=location.hash==="#wyceny",changes=location.hash==="#zmiany";
-  const style=(id,label,icon)=>`<button data-layout="${id}" aria-pressed="${!prices && !changes && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
+  const prices=location.hash==="#wyceny",changes=location.hash==="#zmiany",onRadar=location.hash==="#radar";
+  const style=(id,label,icon)=>`<button data-layout="${id}" aria-pressed="${!onRadar && !prices && !changes && ui.compact===(id==="list")}"><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg><span>${label}</span></button>`;
   const link=(hash,label,icon,on)=>`<a href="#${hash}" class="pricesLink ${on?"selected":""}" ${on?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${label}</a>`;
   return `<div class="toolbar"><div class="layout" role="group" aria-label="Widok rankingu">
+    ${link("radar","Radar",'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12 20 4"/>',onRadar)}
     ${style("cards","Karty",'<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/>')}
     ${style("list","Lista",'<path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/>')}
     ${link("wyceny","Wyceny",'<path d="M4 20V10m8 10V4m8 16v-7"/>',prices)}
@@ -1112,7 +1236,8 @@ function ranking() {
     ${rankingViews()}
     <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i sortowanie${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>
       <label class="sortField">Kolejność<select aria-label="Sortowanie" data-sort>${options}</select></label>
-      <div class="quick">${toggle("preferred","800+ lvl")}${toggle("sword124","Sword 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW lub Primal do zrobienia")}${toggle("regular","Bez Expressu")}</div>
+      <div class="quick">${toggle("preferred","800+ lvl")}${toggle("sword124","Sword 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW / Primal poza listą")}${toggle("regular","Bez Expressu")}</div>
+      ${presetPanel("ek")}
       ${prices?"":priceMode()}
       ${filterForm()}
     ${n || budget()!=null ? `<div class="filterNote"><span>Po filtrach ${filtered.length} z ${all.length}</span>${n?'<button data-clean>Usuń filtry</button>':""}${budget()!=null?'<button data-forget>Usuń budżet</button>':""}</div>`:""}
@@ -1123,9 +1248,10 @@ function ranking() {
     ${split?groups:shown.length?grid(shown):""}
     ${shown.length?"":empty(all.length?`Brak aukcji dla tego wyboru. <button data-clean>Pokaż wszystkie${budget()!=null?" w budżecie":""}</button>`:"Brak aktywnych aukcji w tym skanie.")}
     <details class="card info fold"><summary>Jak czytać ten panel?</summary>
-      <p>Filtr <b>Okazje</b> pokazuje wyłącznie aukcje z dodatnim zapasem, aktualnym odczytem i bez ostrzeżenia o zawyżonej wycenie.</p>
-      <p><b>Okazja do</b> to dolna granica naszej wyceny po odjęciu zapasu bezpieczeństwa i transferu. Liczymy ją od niższej z dwóch wartości: na Celeście i na obecnym świecie postaci.</p>
-      <p><b>Rynkowo do</b> to typowa cena po odjęciu transferu: niższa z dwóch kwot, szacunku modelu i mediany podobnych sprzedaży (level, sword, charm) z ostatnich 45, 90 lub 180 dni archiwum. Same podobne sprzedaże z różnych światów częściej prowadziły do przepłacenia. Niższy budżet obniża obie kwoty.</p>
+      <p>Filtr <b>Okazje</b> pokazuje wyłącznie aukcje z dodatnim zapasem, aktualnym odczytem i co najmniej średnim oparciem w danych, bez ostrzeżenia o zawyżonej wycenie.</p>
+      <p><b>Okazja do</b> to dolna granica naszej wyceny po odjęciu zapasu bezpieczeństwa i transferu. Liczymy ją od niższej z dwóch wartości: na świecie docelowym i na obecnym świecie postaci. Ograniczamy ją też do kwoty rynkowej i budżetu po transferze.</p>
+      <p><b>Rynkowo do</b> to typowa cena po odjęciu transferu: niższa z dwóch kwot, szacunku modelu i mediany podobnych sprzedaży (level, sword, charm) z ostatnich 45, 90 lub 180 dni archiwum. Same podobne sprzedaże z różnych światów częściej prowadziły do przepłacenia. Budżet ogranicza tylko Twój limit. Kwota rynkowa pozostaje niezależna.</p>
+      <p>W ostatniej godzinie wymagamy ceny sprzed maksymalnie 30 min, do 6 godzin przed końcem do 90 min, wcześniej do 4 godzin. Po 90 min bez skanu zatrzymujemy oznaczanie okazji. Zapas pokazuje różnicę między limitem bidu a widoczną ceną.</p>
       <p>Na pasku zielone pole to okazja, żółte cena rynkowa, a kropka to cena teraz. „Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. <a href="#market">Sprawdzian wyceny jest w zakładce Rynek</a>.</p>
       <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje postacie, które można przenieść po zakupie bez dopłaty, oraz te na miejscu.</p>
       <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
@@ -1162,14 +1288,15 @@ function money(a) {
     + (offerCap(a)==null?"":line("Limit z budżetu po transferze",coins(offerCap(a))))
     + (a.market_bid == null ? "" : (a.similar ? line(`Mediana ${tc(a.similar.n)} podobnych sprzedaży z ${tc(a.similar.days)} dni (różne światy)`, coins(a.similar.median)) : "")
       + line("Rynkowo: niższa kwota (model lub podobne) minus transfer", coins(a.market_bid)))
+    + line("Twój limit po wszystkich ograniczeniach", coins(bidLimit(a)))
     + line("Z wyceny po prowizji i opłacie za sprzedaż", `${tc(a.resale_breakeven)} TC`)
     + `<p class="small dim" style="margin-top:8px">${esc(a.reason)}</p>`;
 }
 
 function salesTable(sales) {
   if (!sales?.length) return `<p class="dim">Brak.</p>`;
-  return `<div class="scroll"><table><tr><th>Postać</th><th>Cena TC</th><th>Lvl</th><th>Sword</th><th>Charm</th><th>Data</th></tr>
-    ${sales.map(s => `<tr><td class="who">${esc(s.name)}</td><td><b>${tc(s.price)}</b></td><td>${Number(s.level)}</td><td>${esc(s.sword)}</td><td>${tc(s.charm)}</td><td>${day(s.end)}</td></tr>`).join("")}</table></div>`;
+  return `<div class="scroll"><table><tr><th>Postać</th><th>Cena TC</th><th>Lvl</th><th>Sword</th><th>Charm</th><th>Boss</th><th>Greater</th><th>Świat</th><th>Data</th></tr>
+    ${sales.map(s => `<tr><td class="who">${esc(s.name)}</td><td><b>${tc(s.price)}</b></td><td>${Number(s.level)}</td><td>${esc(s.sword)}</td><td>${tc(s.charm)}</td><td>${tc(s.boss)}</td><td>${tc(s.greater_gems)}</td><td>${esc(s.world||"–")}</td><td>${day(s.end)}</td></tr>`).join("")}</table></div>`;
 }
 
 function detail(id) {
@@ -1184,12 +1311,13 @@ function detail(id) {
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
   const fold = (title, body) => `<details class="card fold"><summary>${title}</summary>${body}</details>`;
-  return `<p class="return"><a href="#${ui.returnTo}">‹ ${({ranking:"Ranking",wyceny:"Wyceny",zmiany:"Zmiany",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
+  return `<p class="return"><a href="#${ui.returnTo}">‹ ${({ranking:"Ranking",radar:"Radar",wyceny:"Wyceny",zmiany:"Zmiany",compare:"Porównanie",watch:"Obserwowane"})[ui.returnTo]}</a></p>
     <div class="card heroDetail listing tone-${verdict(a)[0]}">
       <div class="head">${ring(a.score)}<div class="who"><h2>${esc(a.name)}</h2>
         <div class="sub">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div></div>${starButton(a.id)}</div>
       <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
       ${decision(a)}
+      ${verdict(a)[0]==="yes" && a.score<policy().min_score?`<p class="hint">Ocena ${Number(a.score)} pkt. Discord powiadamia o nowych okazjach od ${tc(policy().min_score)} pkt. Zmiany bidów są osobno.</p>`:""}
       ${forecast(a)}
       ${worth(a)}
       ${mainStats(a)}
@@ -1198,6 +1326,7 @@ function detail(id) {
       ${flags(a)}
       <p class="hint">${a.bid_type==="Current Bid"?"Ostatni odczyt bidu":"Minimum ofertowe bez zarejestrowanego bidu"} · ${when(a.source_at)}. Cena może wzrosnąć.</p>
       <div class="actions">${compareButton(a.id)}<a class="btn primary" href="${auctionUrl(a.id)}" target="_blank" rel="noopener">Otwórz na tibia.com</a></div></div>
+    ${personalDetail(a)}
     ${canWait(a)?priceMode():""}
     ${similarInfo(a) ? `<div class="card">${similarInfo(a)}</div>` : ""}
     ${quoteDetail(a)}
@@ -1212,7 +1341,7 @@ function detail(id) {
       ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}
       ${stat("Soul War", questState(a,"Soul War"))}${stat("Primal Ordeal", questState(a,"Primal Ordeal"))}
       ${stat("Rzeczy ze store", a.store == null ? "?" : tc(a.store))}</div>
-      ${a.free_quests === 2 ? `<p class="hint">Knighty 700+ ze swordem 120+, które miały oba te questy do zrobienia, sprzedawały się średnio ok. 6% drożej, niż wynikało z pozostałych cech (przedział 1–11%). Tej premii nie doliczam do wyceny ani limitu.</p>` : ""}
+      ${a.free_quests === 2 ? `<p class="hint">Knighty 700+ ze swordem 120+, bez obu wpisów na liście ukończonych questów, sprzedawały się średnio ok. 6% drożej, niż wynikało z pozostałych cech (przedział 1–11%). Tej premii nie doliczam do wyceny ani limitu.</p>` : ""}
       ${list("Brak na liście ukończonych", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
       ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}`)}
     ${characterData(a)}
@@ -1287,54 +1416,88 @@ function watchList() {
 }
 
 /* Wycena zapamiętana przed końcem aukcji obok tego, co się faktycznie stało. */
+const evaluation = {period:"all", segment:"all", count:15};
+const pct = n => Number.isFinite(n) ? (100*n).toLocaleString("pl-PL",{maximumFractionDigits:1})+"%" : "–";
 function accuracyStats(items) {
   const sold = items.filter(i => i.sold && i.price > 0 && i.value > 0);
   const diffs = sold.map(i => i.value / i.price - 1).sort((a, b) => a - b);
   const middle = list => list.length ? (list[Math.floor((list.length - 1) / 2)] + list[Math.ceil((list.length - 1) / 2)]) / 2 : null;
-  const unsold = items.filter(i => !i.sold && i.value > 0);
-  return { sold: sold.length, error: middle(diffs.map(Math.abs).sort((a, b) => a - b)), bias: middle(diffs),
-    close: diffs.filter(d => Math.abs(d) <= 0.2 + 1e-9).length,
-    unsold: unsold.length, overpriced: unsold.filter(i => i.price < i.value).length };
+  const unsold = items.filter(i => i.sold===false && i.price>0 && i.value > 0);
+  const withRange=sold.filter(i=>i.low>0 && i.high>=i.low);
+  return {sold:sold.length, error:middle(diffs.map(Math.abs).sort((a,b)=>a-b)), bias:middle(diffs),
+    close:diffs.filter(d=>Math.abs(d)<=0.2+1e-9).length, high:diffs.filter(d=>d>0.15+1e-9).length,
+    withRange:withRange.length, inside:withRange.filter(i=>i.price>=i.low && i.price<=i.high).length,
+    unsold:unsold.length, overpriced:unsold.filter(i=>i.price<i.value).length};
 }
-
-function collectedLine() {
-  const c = DATA.collected;
-  if (!c?.since) return "";
-  return `<div class="card"><h3>Zbieramy własne ceny</h3><p class="small dim">Wszystkie Elite Knighty od 700 levelu, od ${day(c.since)}. Sprzedanych: <b>${tc(c.sold)}</b>, czeka na wynik: <b>${tc(c.waiting)}</b>. Do wyceny włączymy je dopiero po sprawdzeniu, że ją poprawiają.</p></div>`;
+function collectedLine(){
+  const c=DATA.collected;
+  if(!c?.since&&!c?.scan) return "";
+  const s=c.scan;
+  return `<section class="card collection"><h3>Własna baza EK 700+</h3>
+    <div class="summaryStats">${tile("Sprzedane",tc(c.sold))}${tile("Bez kupca",c.unsold==null?"–":tc(c.unsold))}${tile("W toku",tc(c.waiting))}</div>
+    ${s?`<p class="hint">Odczyt ${when(s.seen_at)} · ${tc(s.pages)} str. · ${tc(s.candidates)} EK kończy się w 72 h · brakujące opisy ${tc(s.pending_details)}.</p>
+    ${s.partial?'<p class="warn small">Odczyt listy jest częściowy.</p>':""}`:""}
+    <p class="hint">${c.since?"Od "+day(c.since)+". ":""}${c.unknown||c.cancelled?"Bez wyniku: "+tc(c.unknown)+", anulowane: "+tc(c.cancelled)+". ":""}Te dane nie wpływają jeszcze na wycenę.</p></section>`;
 }
-function accuracyCard() {
-  const items = DATA.accuracy || [], s = accuracyStats(items);
-  const percent = v => `${Math.round(100 * v)}%`;
-  const head = `<div class="card accuracy"><h3>Sprawdzian naszej wyceny</h3>`;
-  if (!items.length) return head + `<p class="dim">Czekam na pierwsze wyniki. Skaner zapamiętuje wycenę przed końcem aukcji, a potem porówna ją z ceną sprzedaży.</p></div>`;
-  const lines = [];
-  if (s.sold) lines.push(`<div class="line"><span>Sprzedane z naszą wyceną</span><b>${tc(s.sold)}</b></div>
-    <div class="line"><span>Typowa pomyłka</span><b>${percent(s.error)}</b></div>
-    <div class="line"><span>Trafione w granicach 20%</span><b>${tc(s.close)} z ${tc(s.sold)}</b></div>`);
-  if (s.unsold) lines.push(`<div class="line"><span>Nikt nie kupił, choć minimum było niższe od naszej wyceny</span><b>${tc(s.overpriced)} z ${tc(s.unsold)}</b></div>`);
-  const note = s.sold < 10 ? "Za mało wyników, żeby wyciągać wnioski (potrzeba co najmniej 10 sprzedanych)."
-    : Math.abs(s.bias) < 0.05 ? "Na razie nie widać stałego przechyłu w górę ani w dół."
-    : `Przeciętnie wyceniamy o ${percent(Math.abs(s.bias))} ${s.bias > 0 ? "za wysoko" : "za nisko"}.`;
-  const row = i => {
-    const diff = i.price > 0 ? i.value / i.price - 1 : null;
-    return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a>${i.greater_gems == null ? "" : `<br><small>${largeGems(Number(i.greater_gems))}</small>`}</td>
-      <td>${tc(i.value)}</td><td><b>${tc(i.price)}</b>${i.sold ? "" : "<br><small>bez kupca</small>"}</td>
-      <td>${i.sold && diff !== null ? `<span class="${Math.abs(diff) <= 0.2 ? "good" : "bad"}">${diff > 0.005 ? "+" : diff < -0.005 ? "−" : ""}${percent(Math.abs(diff))}</span>` : "–"}</td></tr>`;
+function tile(label,value,title=""){
+  return `<div><span>${label}</span><b>${value}</b>${title?`<small>${title}</small>`:""}</div>`;
+}
+function comparisonTest(){
+  const t=DATA.market?.comparison_test;
+  if(!t?.n || !t.baseline || !t.weighted) return "";
+  const line=(name,v)=>`<tr><td>${name}</td><td>${pct(v.error)}</td><td>${pct(v.over)}</td></tr>`;
+  return `<details class="card fold"><summary>Test doboru podobnych postaci</summary>
+    <p class="hint">Porównanie na tych samych ${tc(t.n)} z ${tc(t.eligible)} sprzedaży EK 700–1500 ze swordem 120+ z ostatnich 90 dni archiwum. Dla każdej użyto wyłącznie wcześniejszych dni.</p>
+    <div class="scroll"><table><tr><th>Mediana</th><th>Błąd typowy</th><th>Zawyżone &gt;15%</th></tr>
+      ${line("Obecna",t.baseline)}${line("Ważona",t.weighted)}</table></div>
+    <p class="hint">Wariant ważony uwzględnia też świat, boss points, greater gemy i datę. Pomija tę samą nazwę i powtórki. To test mediany sprzedaży, niezależny od prognozy modelu i limitów.</p></details>`;
+}
+function accuracyCard(){
+  const all=DATA.accuracy||[];
+  const items=all.filter(i=>(evaluation.period==="all"||Date.parse(i.end)>=Date.now()-Number(evaluation.period)*86400000)
+    && (evaluation.segment==="all" || (evaluation.segment==="ek"?i.level>=800&&i.level<=900&&i.sword>=123:i.confidence===evaluation.segment)));
+  const s=accuracyStats(items);
+  const head='<section class="card accuracy"><h2>Sprawdzian naszej wyceny</h2>';
+  if(!all.length) return head+'<p class="dim">Czekam na pierwsze wyniki. Porównuję ostatnią prognozę sprzed końca aukcji z potwierdzoną sprzedażą.</p></section>';
+  const choose=(key,label,values)=>`<label>${label}<select data-evaluation="${key}">${Object.entries(values).map(([v,n])=>`<option value="${v}" ${evaluation[key]===v?"selected":""}>${n}</option>`).join("")}</select></label>`;
+  const filters=`<div class="accuracyFilters">${choose("period","Koniec aukcji",{all:"Cała historia",7:"7 dni",30:"30 dni",90:"90 dni"})}
+    ${choose("segment","Grupa",{all:"Wszystkie EK",ek:"800–900 · sword 123+",mocna:"Mocne dane",średnia:"Średnie dane",słaba:"Słabe dane"})}</div>`;
+  if(!items.length) return head+filters+'<p class="hint">Brak rozstrzygniętych aukcji w tej grupie.</p></section>';
+  const note=s.sold<10?"Za mało wyników do oceny trendu. Statystyki są wstępne.":
+    Math.abs(s.bias)<0.05?"Mediana odchylenia mieści się w 5%.":`Typowo wyceniamy o ${pct(Math.abs(s.bias))} ${s.bias>0?"za wysoko":"za nisko"}.`;
+  const metric=(label,n,total,color)=>`<div class="evalLine"><span>${label}</span><b>${n} / ${total}</b><div><i style="background:var(--${color});width:${total?100*n/total:0}%"></i></div></div>`;
+  const row=i=>{
+    const d=i.price>0 && i.sold?i.value/i.price-1:null;
+    return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a>
+      <small>${i.level?tc(i.level)+" lvl":""}${i.sword?" · sw "+tc(i.sword):""}${i.greater_gems==null?"":" · "+largeGems(Number(i.greater_gems))}</small></td>
+      <td>${tc(i.value)}</td><td><b>${tc(i.price)}</b>${i.sold?"":"<br><small>bez kupca</small>"}</td>
+      <td>${d!==null?`<span class="${Math.abs(d)<=.2?"good":"bad"}">${d>0?"+":""}${pct(d)}</span>`:"–"}</td></tr>`;
   };
-  return head + lines.join("") + `<p class="hint">${note}</p>
-    <div class="scroll"><table><tr><th>Postać</th><th>Nasza</th><th>Wynik TC</th><th>Pomyłka</th></tr>${items.slice(0, 30).map(row).join("")}</table></div>
-    <p class="hint">„+” oznacza, że wyceniliśmy wyżej niż zapłacono.</p></div>`;
+  return head+filters+`<div class="summaryStats">${tile("Sprzedane",tc(s.sold))}${tile("Typowy błąd",pct(s.error))}${tile("Odchylenie",(s.bias>0?"+":"")+pct(s.bias))}</div>
+    <p class="hint">${note}</p>
+    ${s.sold?metric("Błąd do 20%",s.close,s.sold,"good"):""}
+    ${s.withRange?metric("Sprzedaż w widełkach",s.inside,s.withRange,"blue"):""}
+    ${s.sold?metric("Zawyżone o ponad 15%",s.high,s.sold,"warn"):""}
+    ${s.unsold?`<p class="hint">Bez kupca mimo minimum niższego od prognozy · ${s.overpriced} z ${s.unsold} niesprzedanych.</p>`:""}
+    <p class="hint">Typowy błąd to mediana bezwzględnych błędów procentowych. Odchylenie pokazuje kierunek, plus oznacza zawyżenie. Liczą się wyłącznie sprzedaże.</p>
+    <div class="scroll"><table><tr><th>Postać</th><th>Nasza</th><th>Wynik TC</th><th>Błąd</th></tr>${items.slice(0,evaluation.count).map(row).join("")}</table></div>
+    ${items.length>evaluation.count?'<button data-more-results>Pokaż kolejne wyniki</button>':""}</section>`;
+}
+function archiveInfo(m){
+  if(!m?.archive_until) return "";
+  const age=Math.floor((Date.now()-Date.parse(m.archive_until))/86400000);
+  return `<p class="archiveAge ${age>=14?"warn":"dim"}">Archiwum do ${day(m.archive_until)} · ${tc(m.transactions)} transakcji${age>=14?" · opóźnienie "+age+" dni":""}</p>`;
 }
 
 function marketView() {
   const m = DATA.market;
-  if (!m || !m.bands.length) return accuracyCard() + empty("Brak danych rynkowych. Skaner nie zdołał pobrać archiwum sprzedaży.");
+  if (!m || !m.bands.length) return accuracyCard() + collectedLine() + empty("Brak danych rynkowych. Skaner nie zdołał pobrać archiwum sprzedaży.");
   const band = m.bands.find(b => b.label === ui.band) || m.bands.find(b => b.label.startsWith("800")) || m.bands[0];
   ui.band = band.label;
   const key = ui.strong ? "sword123" : "all";
   const mine = DATA.closed || [];
-  return `${accuracyCard()}${collectedLine()}<h2>Ceny historyczne</h2>
-    <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}. Bieżący miesiąc może być niepełny.</p>
+  return `${archiveInfo(m)}${accuracyCard()}${comparisonTest()}${collectedLine()}<h2>Ceny historyczne</h2>
+    <p class="small dim" style="margin-bottom:10px">Knighty od 300 lvl. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
       <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>
     <div class="card"><h3>Mediana miesięczna, TC</h3>
@@ -1382,14 +1545,226 @@ function settingsProblem(s) {
   return "";
 }
 
+// Portable local settings. No scanner state, server configuration, credentials or raw pages.
+const plainObject=v=>!!v && typeof v==="object"&&!Array.isArray(v);
+const validInt=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+function readFilters(input){
+  if(!plainObject(input)) throw Error("Niepoprawne filtry.");
+  const clean={};
+  for(const key of ["budget","levelMin","levelMax","sword","charm","boss"]){
+    const value=input[key];
+    if(value==null||value==="") continue;
+    if(!["string","number"].includes(typeof value)||!validInt(Number(value),0,99999999))
+      throw Error("Sprawdź kwoty i poziomy w filtrach.");
+    clean[key]=Number(value);
+  }
+  for(const key of ["transfer","unknown","regular","below","ending","express","preferred","sword124","charms10","quests"])
+    if(input[key]===true) clean[key]=true;
+  if(typeof input.name==="string"&&input.name) clean.name=input.name.slice(0,100);
+  return clean;
+}
+function readFlipPrefs(input){
+  if(!plainObject(input)) throw Error("Niepoprawny profil flipów.");
+  const out={};
+  for(const [k,min,max] of [["budget",57,10000],["extra",0,10000],["target",0,100000]]){
+    if(input[k]===undefined) continue;
+    if(!validInt(input[k],min,max)) throw Error("Sprawdź koszty flipów.");
+    out[k]=input[k];
+  }
+  for(const [k,values] of Object.entries({basis:["low","mid"],voc:["all","EK","RP","ED","MS","EM"],
+    horizon:["all","6","24","48"],show:["fit","all","priced","unknown"],sortBy:["end","gain","buy","roi","liquidity"]})){
+    if(input[k]===undefined) continue;
+    if(!values.includes(input[k])) throw Error("Sprawdź profil flipów.");
+    out[k]=input[k];
+  }
+  return out;
+}
+function readPreset(p){
+  if(!plainObject(p)||!["ek","flip"].includes(p.kind)||typeof p.label!=="string"||!p.label.trim()||p.label.length>36)
+    throw Error("Nieprawidłowy profil wyszukiwania.");
+  const common={label:p.label.trim(),kind:p.kind};
+  if(p.kind==="flip") return {...common,values:readFlipPrefs(p.values)};
+  return {...common,values:readFilters(p.values),wait:p.wait===true,
+    sort:typeof p.sort==="string"&&Object.hasOwn(SORTS,p.sort)?p.sort:"score"};
+}
+function presets(){
+  try{return load_("presets",[]).slice(0,24).map(readPreset);}catch{return [];}
+}
+function presetPanel(kind){
+  const options=presets().map((p,i)=>p.kind===kind?`<div><button data-use-preset="${i}">${esc(p.label)}</button>
+    <button data-remove-preset="${i}" aria-label="Usuń profil ${esc(p.label)}">Usuń</button></div>`:"").join("");
+  return `<details class="presets" data-presets="${kind}"><summary>Zapisane profile ${kind==="ek"?"EK":"flipów"}</summary>
+    <div class="presetRows">${options}</div>
+    <div class="row"><input type="text" data-preset-name maxlength="36" placeholder="Nazwa profilu" aria-label="Nazwa profilu">
+    <button data-save-preset>Zapisz bieżące</button></div><p class="hint" role="status"></p></details>`;
+}
+function handlePreset(button){
+  const box=button.closest("[data-presets]");
+  if(!box) return;
+  const kind=box.dataset.presets, list=presets(),d=button.dataset;
+  let message="";
+  try{
+    if("usePreset" in d){
+      const p=list[+d.usePreset];
+      if(!p||p.kind!==kind) return;
+      if(kind==="flip"){
+        localStorage.setItem("bh.flipPrefs",JSON.stringify(p.values));
+        Flips.applyPrefs(p.values);
+      }else{
+        saveLocalBatch({filters:p.values,sort:p.sort,wait:p.wait,open:false});
+        Object.assign(ui,{filters:{...p.values},sort:p.sort,wait:p.wait});
+        if(location.hash==="#settings") location.hash="ranking";
+        render();
+      }
+      return;
+    }
+    if("removePreset" in d){
+      const p=list[+d.removePreset];
+      if(!p||p.kind!==kind||!confirm("Usunąć profil „"+p.label+"”?")) return;
+      list.splice(+d.removePreset,1);
+      message="Profil usunięty.";
+    }else if("savePreset" in d){
+      const label=$("[data-preset-name]",box).value.trim();
+      if(!label) throw Error("Podaj nazwę profilu.");
+      if(list.some(x=>x.kind===kind && x.label.toLowerCase()===label.toLowerCase())) throw Error("Ta nazwa jest już zajęta.");
+      if(list.length>=24) throw Error("Możesz zachować do 24 profili.");
+      const values=kind==="ek"?ui.filters:load_("flipPrefs",{});
+      list.push(readPreset({label,kind,values,wait:ui.wait,sort:ui.sort}));
+      message="Zapisano lokalnie.";
+    }else return;
+    localStorage.setItem("bh.presets",JSON.stringify(list));
+    const host=box.parentElement;
+    box.outerHTML=presetPanel(kind);
+    const panel=$("[data-presets]",host);
+    panel.open=true;
+    $('[role="status"]',panel).textContent=message;
+  }catch(err){$('[role="status"]',box).textContent=err.message;}
+}
+function saveLocalBatch(entries){
+  const written=[];
+  try{
+    for(const [key,value] of Object.entries(entries)){
+      const id="bh."+key, prev=localStorage.getItem(id);
+      localStorage.setItem(id,JSON.stringify(value));
+      written.push([id,prev]);
+    }
+  }catch{
+    for(const [id,value] of written.reverse()){
+      if(value===null) localStorage.removeItem(id);
+      else localStorage.setItem(id,value);
+    }
+    throw Error("Brak miejsca lub zablokowany zapis w przeglądarce.");
+  }
+}
+function localCopy(){
+  const quotes={};
+  for(const [key,q] of Object.entries(imported)){
+    if(!/^\d+\.(exevo|exiva)$/.test(key)||!(Date.parse(q.end)>Date.now())) continue;
+    quotes[key]={name:q.name,tc:q.tc,at:q.at,end:q.end,method:q.method==="sync"?"sync":"manual"};
+  }
+  return {app:"Bazaar Hunter",version:1,at:new Date().toISOString(),filters:readFilters(ui.filters),
+    watch:[...watched()],compare:ui.compare,compact:ui.compact,wait:ui.wait,sort:ui.sort,ek:radar.profile,
+    homeRadar:homeRadar(),presets:presets(),flipTrades:FlipLog.trades(),flipPrefs:readFlipPrefs(load_("flipPrefs",{})),quotes};
+}
+function prepareCopy(data){
+  const ids=(list,max)=>Array.isArray(list)&&list.length<=max&&list.every(id=>validInt(id,1,Number.MAX_SAFE_INTEGER));
+  const e=data?.ek;
+  if(data?.app!=="Bazaar Hunter"||data.version!==1||!ids(data.watch,5000)||!ids(data.compare,3)||
+     !plainObject(data.quotes)||!plainObject(e)||!validInt(e.min,1,5000)||!validInt(e.max,e.min,5000)||
+     !validInt(e.sword,0,200)||!validInt(e.charm,0,1000000)||!validInt(e.boss,0,1000000)||
+     typeof data.sort!=="string"||!Object.hasOwn(SORTS,data.sort)||!Array.isArray(data.presets)||data.presets.length>24)
+    throw Error("Wybierz prawidłowy plik kopii Bazaar Hunter.");
+  const prices={...imported}, rows=new Map(baseRows().map(a=>[a.id,a]));
+  let added=0,skipped=0;
+  for(const [key,q] of Object.entries(data.quotes)){
+    const match=/^([1-9]\d*)\.(exevo|exiva)$/.exec(key);
+    const a=match&&rows.get(+match[1]);
+    if(!a || !priceNumber(q?.tc) || q.name!==a.name || q.end!==a.end_utc || typeof q.at!=="string" ||
+       !(Date.parse(q.at)<=Date.now()+60000) || Date.parse(prices[key]?.at)>=Date.parse(q.at)){skipped++;continue;}
+    prices[key]={name:q.name,tc:q.tc,end:q.end,at:q.at,method:q.method==="sync"?"sync":"manual"};
+    added++;
+  }
+  const combined=Array.from(new Set([...watched(),...data.watch]));
+  const savedPresets=data.presets.map(readPreset);
+  const local=presets();
+  for(const p of savedPresets){
+    if(local.some(other=>JSON.stringify(other)===JSON.stringify(p))) continue;
+    if(local.some(other=>other.kind===p.kind&&other.label===p.label)){
+      let i=2;
+      const base=p.label.slice(0,30);
+      while(local.some(other=>other.kind===p.kind&&other.label===base+" ("+i+")")) i++;
+      p.label=base+" ("+i+")";
+    }
+    local.push(p);
+  }
+  if(local.length>24) throw Error("Po połączeniu byłoby ponad 24 profile. Usuń zbędne i spróbuj ponownie.");
+  const ek=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,e[k]]));
+  return {added,skipped,values:{filters:readFilters(data.filters),sort:data.sort,wait:data.wait===true,compact:data.compact===true,
+    homeRadar:data.homeRadar===true,watch:{add:combined,remove:[]},compare:[...new Set(data.compare)],ek,
+    flipTrades:FlipLog.combine(data.flipTrades??[]),flipPrefs:readFlipPrefs(data.flipPrefs),presets:local,portalPrices:prices}};
+}
+function backupPanel(){
+  return `<section class="card portable"><h3>Kopia na inne urządzenie</h3>
+    <p class="small dim">Filtry, profil EK, ustawienia i transakcje flipów, budżet, obserwowane, porównanie i lokalne wyceny Exevo oraz Exiva. Plik jest prywatny i niezaszyfrowany. Nie wgrywaj go na GitHub.</p>
+    <div class="row wrap"><button data-download-copy>Pobierz kopię</button><button data-pick-copy>Wczytaj plik</button></div>
+    <input type="file" id="copyFile" accept=".json,application/json" hidden>
+    <p class="small" role="status" id="copyResult"></p></section>`;
+}
+async function loadCopy(file){
+  const result=$("#copyResult");
+  try{
+    if(file.size>2000000) throw Error("Plik jest zbyt duży.");
+    const raw=JSON.parse(await file.text());
+    if(!result.isConnected) return;
+    const {values,added,skipped}=prepareCopy(raw);
+    if(!confirm("Wczytać kopię? Zastąpi filtry, tryb widoku, profil EK, ustawienia flipów i porównanie. Połączę profile, obserwowane i transakcje flipów. Zachowam nowsze wpisy. Wyceny do dodania: "+added+", pominięte: "+skipped+". Budżet EK: "+(values.filters.budget==null?"bez limitu":coins(values.filters.budget))+".")) return;
+    saveLocalBatch(values);
+    for(const k of ["watch","filters","sort","wait","compact","compare"]) ui[k]=values[k];
+    radar.profile=values.ek;
+    Object.assign(imported,values.portalPrices);
+    Flips.restorePrefs(values.flipPrefs);
+    render();
+    $("#copyResult").textContent="Wczytano kopię. Dodane wyceny: "+added+". Pominięte starsze lub niedopasowane: "+skipped+".";
+  }catch(err){result.textContent=err instanceof SyntaxError?"Plik nie jest prawidłowym JSON.":err.message;}
+}
+view.addEventListener("click",e=>{
+  const button=e.target.closest("button");
+  if(!button) return;
+  if(button.closest("[data-presets]")) return handlePreset(button);
+  if("pickCopy" in button.dataset){$("#copyFile").click();return;}
+  if("downloadCopy" in button.dataset){
+    try{
+      const data=localCopy();
+      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+      const link=document.createElement("a");
+      link.href=url;
+      link.download="Bazaar-Hunter-"+data.at.slice(0,10)+".json";
+      document.body.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      $("#copyResult").textContent="Przygotowano plik. Na drugim urządzeniu wybierz „Wczytaj plik”.";
+    }catch(err){$("#copyResult").textContent=err.message;}
+  }
+});
+view.addEventListener("change",e=>{
+  if(e.target.id!=="copyFile") return;
+  const file=e.target.files[0];
+  e.target.value="";
+  if(file) loadCopy(file);
+});
+
 function settings() {
   const s = scannerSettings(), repo = repository(), problem = settingsProblem(s);
   const json = JSON.stringify(s, null, 2);
   const input = (key, label, type = "number") => `<label>${label}<input type="${type}" data-scanner="${key}" value="${esc(s[key] ?? "")}" ${key === "budget_tc" ? 'placeholder="bez limitu"' : ""}></label>`;
   const edit = file => repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}/edit/main/${file}` : null;
   return `<h2>Ustawienia</h2>
-    <div class="card"><h3>Filtry widoku i budżet (tylko to urządzenie, działa od razu)</h3>${filterForm()}</div>
+    <section class="card"><h3>Widok startowy</h3>
+      <label class="check"><input type="checkbox" data-home-radar ${homeRadar()?"checked":""}>Otwieraj Radar na start</label>
+      <p class="hint"><a href="#radar">Edytuj profil Mój EK w Radarze</a></p></section>
+    ${backupPanel()}
+    <div class="card"><h3>Filtry i budżet na tym urządzeniu</h3>${presetPanel("ek")}${filterForm()}</div>
     <div class="card"><h3>Kryteria skanera i alertów</h3>
+      <p class="hint">Discord · nowe okazje od ${tc(policy().min_score)} pkt, według kosztu transferu po zakupie. Lokalny budżet i tryb oczekiwania pozostają na urządzeniu. Alerty zmian bidów obejmują cały ranking.</p>
       <p class="small dim" style="margin-bottom:10px">Ta strona nie może sama zapisać zmian w repozytorium i nie prosi o hasło ani token. Skopiuj ustawienia i wklej je na GitHubie. Zadziałają przy następnym przebiegu.</p>
       <div class="form">${input("target_world", "Świat docelowy", "text")}${input("level_from", "Szukaj od level")}${input("level_to", "do level")}${input("min_sword", "Sword min. (0 = dowolny)")}</div>
       <p class="small" style="margin-bottom:8px">Budżet i obserwowane zostają na tym urządzeniu. Plik na GitHubie zawiera wyłącznie publiczne kryteria.</p>
@@ -1491,6 +1866,8 @@ function scanSummary(last, now=Date.now()){
 }
 function scanHeader(last,problem=false){
   const summary=scanSummary(last);
+  const complete=!location.hash.startsWith("#flipy") && DATA?.status?.completed_at;
+  if(complete) summary.next=scanSummary(complete).next;
   const state=problem||summary.age===null?"error":summary.age>=60?"late":"ok";
   const info=$("#scanInfo");
   info.dataset.state=state;
@@ -1515,8 +1892,14 @@ function header() {
   const last = DATA.status.last_ok;
   const age = last ? Math.round((Date.now() - new Date(last)) / 60000) : null;
   scanHeader(last,!!loadError || !DATA.status.fresh);
-  if (!DATA.status.fresh) banner.push("Ostatni skan się nie udał. Widzisz starsze dane.");
-  else if (age > 180) banner.push("Dane mają ponad 3 godziny. Sprawdź zakładkę Actions na GitHubie.");
+  const until=DATA.status.blocked_until;
+  if (!DATA.status.fresh) banner.push("Nieudana próba"+(DATA.status.attempt_at?" "+when(DATA.status.attempt_at):"")+". Pokazuję poprzednie dane bez oznaczania okazji.");
+  else if (age > policy().scan_minutes) banner.push("Ostatni skan ma ponad "+policy().scan_minutes+" min. Oznaczanie okazji wstrzymane.");
+  if(until && Date.parse(until)>Date.now()) {
+    banner.push("Przerwa w skanowaniu po odmowie dostępu do "+when(until)+".");
+    $("#scanNext").textContent="Po "+when(until);
+    $("#scanInfo").dataset.state="error";
+  }
   if (DATA.status.skipped_stale) banner.push("Pominięte EK z nieaktualną ceną: "+Number(DATA.status.skipped_stale)+".");
   if (!DATA.status.valuation) banner.push("Brak naszej wyceny w ostatnim skanie. Wyceny portali są niezależne.");
   if (loadError) banner.push("Brak nowego odczytu z GitHuba. Wyświetlam ostatni zapisany skan.");
@@ -1531,7 +1914,8 @@ function render() {
   const count = $("#compare-count");
   if (count) count.textContent = compared ? " ("+compared+")" : "";
   const navPage=route.startsWith("a/")?ui.returnTo:route;
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(["wyceny","zmiany"].includes(navPage)?"ranking":navPage)));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on",a.hash==="#"+(["wyceny","zmiany","radar"].includes(navPage)?"ranking":navPage.startsWith("flipy/")?"flipy":navPage)));
+  if (route==="flipy/wyniki" || route==="flipy/moje") { FlipLog.open(); return; }
   if (route==="flipy") { Flips.open(); return; }
   if (!DATA) {
     view.innerHTML = empty(loadError === "brak" || !loadError
@@ -1539,12 +1923,18 @@ function render() {
       : `<h2>Nie udało się wczytać danych</h2><p>${esc(loadError)}</p>`);
     return;
   }
-  view.dataset.scan=DATA.generated_at;
+  view.dataset.scan=String(snapshotTime(DATA));
   view.dataset.minutes=timingKey();
-  const views = { ranking, wyceny:ranking, zmiany:changesView, compare, watch: watchList, market: marketView, settings };
+  const views = { ranking, radar:radarView, wyceny:ranking, zmiany:changesView, compare, watch: watchList, market: marketView, settings };
   const expanded=[...view.querySelectorAll("details.fold[open]")].map(el=>el.querySelector("summary").textContent);
+  const draftEK=route==="radar" && view.querySelector(".radarPrefs[open] #ekPrefs");
+  const draftFields=draftEK?new FormData(draftEK):null;
   view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)();
   for(const el of view.querySelectorAll("details.fold")) if(expanded.includes(el.querySelector("summary").textContent)) el.open=true;
+  if(draftFields){
+    $(".radarPrefs").open=true;
+    for(const [key,value] of draftFields) $("#ekPrefs").elements.namedItem(key).value=value;
+  }
   view.querySelectorAll("[data-chart]").forEach(el => (el.dataset.chart === "market" ? marketChart : bidChart)(el));
   $("#filters")?.addEventListener("toggle", e => {
     if(!e.target.isConnected) return;
@@ -1572,9 +1962,18 @@ view.addEventListener("click", e => {
     }else manual();
     return;
   }
+  if(d.radar){radar.tab=d.radar;radar.all=false;render();return;}
+  if("radarMore" in d){radar.all=!radar.all;render();return;}
+  if("ekReset" in d){
+    radar.profile={...EK_DEFAULT};
+    save_("ek",radar.profile);
+    for(const [k,v] of Object.entries(radar.profile)) $("#ekPrefs").elements.namedItem(k).value=v;
+    render();return;
+  }
+  if ("moreResults" in d) { evaluation.count+=30;render();return; }
   if (d.layout) {
     ui.compact=d.layout==="list"; save_("compact",ui.compact);
-    if(["#wyceny","#zmiany"].includes(location.hash)){location.hash="ranking";return;}
+    if(["#wyceny","#zmiany","#radar"].includes(location.hash)){location.hash="ranking";return;}
   } else if (d.activity) {
     activity.kind=d.activity;
   } else if (d.window) {
@@ -1634,6 +2033,9 @@ view.addEventListener("keydown", e => {
 
 view.addEventListener("change", e => {
   const el = e.target, d = el.dataset;
+  if("fitOnly" in d){radar.only=el.checked;radar.all=false;render();return;}
+  if("homeRadar" in d){save_("homeRadar",el.checked);return;}
+  if (d.evaluation) {evaluation[d.evaluation]=el.value;evaluation.count=15;render();return;}
   if (d.filter) {
     ui.filters[d.filter] = el.type === "checkbox" ? el.checked : el.value;
     if (d.filter==="unknown" && el.checked) ui.filters.regular = ui.filters.transfer = ui.filters.below = ui.filters.express = false;
@@ -1648,10 +2050,23 @@ view.addEventListener("change", e => {
   render();
 });
 
+view.addEventListener("submit", e=>{
+  if(e.target.id!=="ekPrefs") return;
+  e.preventDefault();
+  const values=new FormData(e.target);
+  const profile=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,Number(values.get(k))]));
+  if(profile.max<profile.min) { $("[data-pref-error]").textContent="Sprawdź zakres leveli."; return; }
+  radar.profile=profile;
+  ui.filters.budget=values.get("budget");
+  save_("ek",profile);
+  save_("filters",ui.filters);
+  e.target.closest("details").open=false;
+  render();
+});
 let lastId=null,lastEvent=null;
 view.addEventListener("click", e=>{
  const a=e.target.closest('a[href^="#a/"]');
- if(a){lastId=Number(a.hash.slice(3));lastEvent=Number(a.closest("[data-event]")?.dataset.event);if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny","#zmiany"].includes(location.hash)?location.hash.slice(1):"ranking";}
+ if(a){lastId=Number(a.hash.slice(3));lastEvent=Number(a.closest("[data-event]")?.dataset.event);if(!location.hash.startsWith("#a/")) ui.returnTo=["#watch","#compare","#wyceny","#zmiany","#radar"].includes(location.hash)?location.hash.slice(1):"ranking";}
 });
 addEventListener("hashchange", e=>{
   if(location.hash.startsWith("#ep-sync=")){takeExevoFragment();refresh();}
@@ -1665,6 +2080,7 @@ addEventListener("resize", () => { if (innerWidth !== width) { width = innerWidt
 addEventListener("scroll", () => { $("#tip").style.display = "none"; }, { passive: true });
 
 function updateClocks() {
+  if(location.hash.startsWith("#flipy/")) { FlipLog.tick();return; }
   if (location.hash==="#flipy") { Flips.tick(); return; }
   if (!DATA || document.hidden) return;
   const typing = document.activeElement?.matches("input,textarea,select");
@@ -1675,17 +2091,19 @@ function updateClocks() {
     t.classList.toggle("warn",ms<=86400000);
     if(ms<=0) expired=true;
   }
-  if (!typing && !view.querySelector(".qEdit[open],.qImport[open],.epSetup[open]") && (expired || view.dataset.scan !== DATA.generated_at || view.dataset.minutes !== timingKey())) render();
+  if (!typing && !view.querySelector(".qEdit[open],.qImport[open],.epSetup[open],.presets[open]") && (expired || view.dataset.scan !== String(snapshotTime(DATA)) || view.dataset.minutes !== timingKey())) render();
   else header();
 }
 function timingKey() {
   const now=Date.now();
   const activityKey=location.hash==="#zmiany"?day(now)+":"+movements(live(),activity.hours,now).length+":":"";
-  return activityKey+live().map(a=>a.id+":"+Number(soon(a))+Number(sourceOld(a))).join(",");
+  const radarKey=location.hash==="#radar"?Math.floor(now/60000)+":":"";
+  return radarKey+activityKey+live().map(a=>a.id+":"+Number(soon(a))+Number(sourceOld(a))).join(",");
 }
 
 let running=null;
 async function refresh(fresh = false) {
+  if(location.hash.startsWith("#flipy/")) return FlipLog.refresh(fresh);
   if (location.hash==="#flipy" && (fresh || view.querySelector("#flip-root"))) {
     if (!fresh && !running) running=loadData().finally(()=>{running=null});
     return Flips.refresh(fresh);
@@ -1705,10 +2123,10 @@ $("#reload").addEventListener("click", async e => {
   b.textContent = "Wczytuję…";
   const before = DATA?.generated_at;
   try { await refresh(true); } finally { b.disabled = false; b.textContent = "Odśwież"; }
-  if(location.hash!=="#flipy") refreshNote(before);
+  if(!location.hash.startsWith("#flipy")) refreshNote(before);
 });
 function refreshNote(before) {
-  if (loadError || !DATA) return; // nagłówek pokazuje już błąd
+  if (loadError || !DATA || !DATA.status.fresh) return; // nagłówek pokazuje już błąd
   const repo = repository(), at = when(DATA.status.last_ok);
   const run = repo && /^[\w.-]+\/[\w.-]+$/.test(repo)
     ? ` Nie chcesz czekać? <a href="https://github.com/${esc(repo)}/actions/workflows/hunter-live.yml" target="_blank" rel="noopener">Uruchom skan na GitHubie</a> (Run workflow), po ok. 3–5 minutach stuknij Odśwież.` : "";
@@ -1716,13 +2134,14 @@ function refreshNote(before) {
     ? `Wczytano nowszy skan z ${at}.` : `To najnowszy skan: ${at}.${run}`}</div>`);
 }
 async function boot() {
+  if(!location.hash && homeRadar()) history.replaceState(null,"","#radar");
   takeExevoFragment();
   const saved = load_("lastScan", null);
   if (validScan(saved)) DATA=saved;
   if (document.querySelector("meta[name=repository]")) {
     try { await readData("initial.json"); } catch { /* GitHub remains the primary source */ }
   }
-  if (DATA || location.hash==="#flipy") render();
+  if (DATA || location.hash.startsWith("#flipy")) render();
   await refresh();
 }
 boot();

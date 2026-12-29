@@ -1,0 +1,60 @@
+"use strict";
+const vm=require("node:vm"),fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const read=file=>fs.readFileSync(path.join(__dirname,"../docs",file),"utf8");
+const store=new Map(),noop=()=>{};
+const ctx=vm.createContext({console,assert,URL,innerWidth:393,location:{hash:"#radar",hostname:"localhost"},
+  document:{querySelector:()=>({addEventListener:noop}),addEventListener:noop},setInterval:noop,addEventListener:noop,
+  localStorage:{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}});
+for(const f of ["flips.js","flip-log.js","app.js"])vm.runInContext(read(f).replace(/boot\(\);\s*$/,""),ctx);
+vm.runInContext(`
+const now=Date.now(), stamp=x=>new Date(now+x*60000).toISOString();
+Date.now=()=>now;
+const a={id:1,name:"Moon",world:"A",transfer:"TAK",transfer_kind:"regular",extra_cost:750,bid:9000,total_tc:9750,
+  max_bid:10100,market_bid:9800,level:831,sword:124,charm:10000,boss:2500,source_at:stamp(-12),value:11000,
+  first_seen:stamp(-180),end_utc:stamp(56),missing_quests:["Soul War"]};
+const b={...a,id:2,sword:121,boss:4100}, c={...a,id:3,bid:12000,boss:3000,total_tc:12750};
+DATA={criteria:{watch_ids:[]},costs:{transfer:750},status:{fresh:true,last_ok:stamp(-12)},auctions:[b,c,a]};
+assert.equal(bidLimit(a),9800);
+assert.equal(room(a),800);
+assert.equal(group(a),"worth");
+assert.equal(group({...a,source_at:stamp(-31)}),"check");
+assert.equal(group({...a,confidence:"słaba"}),"check");
+assert.equal(group({...a,end_utc:stamp(240),source_at:stamp(-91)}),"check");
+assert.equal(group({...a,end_utc:stamp(500),source_at:stamp(-91)}),"worth");
+assert.equal(group({...a,value:11501,similar:{median:10000}}),"check");
+assert.equal(group({...a,value:11500,similar:{median:10000}}),"worth");
+assert.equal(group({...a,bid:9800}),"check");
+assert.equal(fit(a).passed,3);
+assert.equal(fit(b).match,false);
+assert.equal(radarSets().top[0].id,1);
+assert.equal(radarSets().ending.length,3);
+assert.equal(radarSets().fresh.length,3);
+radar.only=true;
+assert.equal(radarSets().top.length,2);
+assert.equal(group(radarSets().top[1]),"over");
+ui.filters.budget=9900;
+assert.equal(radarSets().top.length,1);
+assert.equal(bidLimit(a),9150);
+assert.equal(marketLimit(a),9800);
+assert(questOpportunity(a).includes("sprawdź nagrodę"));
+assert(forecast({...a,bid:14000,bid_type:"Minimum Bid"}).includes("Brak potwierdzonej oferty"));
+assert(forecast({...a,bid:14000,bid_type:"Current Bid"}).includes("co najmniej"));
+const stats=accuracyStats([{value:12000,price:10000,sold:true,low:9000,high:11000},{value:9000,price:8500,sold:false}]);
+assert.equal(stats.high,1);assert.equal(stats.inside,1);assert.equal(stats.close,1);
+const saved={name:a.name,tc:11000,end:a.end_utc,method:"manual",at:stamp(-2)};
+imported["1.exevo"]=saved;
+const cp=JSON.parse(JSON.stringify(localCopy()));
+cp.quotes["1.exevo"]={...saved,at:stamp(-5),tc:8800};
+cp.quotes["1.exiva"]={...saved,name:"wrong"};
+assert.equal(prepareCopy(cp).skipped,2);
+assert.equal(prepareCopy(cp).values.portalPrices["1.exevo"].tc,11000);
+cp.quotes["1.exevo"]={...saved,at:stamp(-1),tc:12500};
+assert.equal(prepareCopy(cp).added,1);
+assert.throws(()=>prepareCopy({...cp,sort:"__proto__"}));
+assert.throws(()=>prepareCopy({...cp,flipPrefs:{budget:12000}}));
+assert.throws(()=>prepareCopy({...cp,flipTrades:[{key:"fake"}]}));
+assert.equal(Flips.liquidity({sales_n:12,unsold_n:4}).rate,0.75);
+assert.equal(Flips.flow({sales_n:2,unsold_n:3},true),"");
+assert.equal(Flips.liquidity({sales_n:12}),null);
+console.log("Pass: Radar, time limits, confidence, budget, price provenance, backup and liquidity");
+`,ctx);
