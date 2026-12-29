@@ -83,7 +83,7 @@ const FlipLog=(()=>{
           ${select("sort","Sortuj",{recent:"Od najnowszych",gain:"Najwyższy zysk",room:"Największy zapas",low:"Najtańszy finał"})}
           <label class="fl-query">Postać lub świat<input type="search" data-log="query" placeholder="Szukaj w historii" value="${esc(filters.query)}"></label>
         </div></details><div id="fl-results" aria-live="polite"></div><div id="fl-list"></div>
-        <p class="hint">Zapisujemy aukcje widziane do 10 000 TC, także te, które później przekroczyły tę kwotę. Wycena Q3 to górny kwartyl cen podobnych postaci. Zapisujemy go przed końcem aukcji. Limit jest przeliczany przy Twoim bieżącym celu i budżecie.</p>
+        <p class="hint">Zapisujemy aukcje widziane do 10 000 TC, także te, które później przekroczyły tę kwotę. Gdy brakuje wyniku, cel w skanie to minimalna cena odsprzedaży przy wejściu według ostatniego skanu. Wycena Q3 to górny kwartyl cen podobnych postaci. Zapisujemy go przed końcem aukcji. Limit jest przeliczany przy Twoim bieżącym celu i budżecie.</p>
         <p class="hint">Finał + 1 TC to symulacja. Maksymalna oferta zwycięzcy pozostaje ukryta. Przy braku kupca liczymy osobny wariant zakupu po minimum. Brak wyniku nie oznacza braku ofert.</p>
       </section>`;
       const c=config();
@@ -137,7 +137,7 @@ const FlipLog=(()=>{
     const closed=pool.filter(x=>x.result==="sold"), valued=closed.filter(a=>a.sale);
     const count=fn=>pool.filter(fn).length;
     $("#fl-kpis").innerHTML=`<div class="fl-cells">${cell("Sprzedane",tc(closed.length))}
-      ${cell("W limicie¹",tc(valued.filter(a=>a.fit).length)+" / "+tc(valued.length),"good")}
+      ${cell("W limicie¹",valued.length?tc(valued.filter(a=>a.fit).length)+" / "+tc(valued.length):"–",valued.length?"good":"dim")}
       ${cell("Bez kupca",tc(count(a=>a.result==="unsold")))}
       ${cell("Brak wyniku",tc(count(a=>["pending","unknown"].includes(a.result))))}</div>
       <p class="hint">¹ Finał + 1 TC mieści się w limicie. Liczymy sprzedaże z wyceną. Wygrana za tę kwotę nie jest pewna.</p>`;
@@ -157,6 +157,9 @@ const FlipLog=(()=>{
     const tagColor=sold&&a.sale?(a.fit?"good":"bad"):"dim";
     const label=a.has_bid?"Ostatni bid":"Minimum";
     const date=when(a.end);
+    const pending=["pending","unknown"].includes(a.result);
+    const notViable=a.cap!=null && a.cap<57;
+    const plan=pending?Flips.required(a.opening,c.target,c.extra):a.needed;
     const reason=a.cap<57&&a.cap!=null?"Brak opłacalnego limitu dla wybranego zysku.":a.sale==null?"Za mało podobnych sprzedaży.":"";
     const diff=sim&&a.cap>=57?a.cap-a.buy:null;
     return `<details class="fl-closed" data-closed="${Number(a.id)}" ${opened?"open":""}>
@@ -165,13 +168,14 @@ const FlipLog=(()=>{
           <div><small>${date}</small><strong class="${tagColor}">${tag}</strong></div></div>
         <div class="fl-cells">
           ${cell("Wycena Q3",tcOrDash(a.high))}
-          ${cell("Max zakup",a.cap>=57?tc(a.cap):"–","fl-gold")}
+          ${cell("Max zakup",notViable?"Brak":a.cap>=57?tc(a.cap):"–",notViable?"bad":"fl-gold")}
           ${cell("Finał",tcOrDash(a.final))}
-          ${cell("Sprzedaż od",tcOrDash(a.needed))}
+          ${cell(pending?"Cel w skanie":"Sprzedaż od",tcOrDash(plan))}
         </div>
         <div class="fl-bottom">${sim?`<span>${sold?"Finał + 1":"Minimum"} · ${money(a.buy)}</span>
           <span class="${color(a.gain)}">${a.sale?"Symulacja "+money(a.gain,true):"Bez wyceny"}</span>`:
-          `<span>${label} · ${coins(a.bid)}</span><span>${statusNames[a.result]}</span>`}<span aria-hidden="true">⌄</span></div>
+          `<span>${label} · ${coins(a.bid)}</span><span>${a.sale?(notViable?(c.basis==="low"?"Q1 ":"Mediana ")+coins(a.sale):a.originalFit?"W limicie w skanie":"W skanie za drogo"):"Bez wyceny · "+tc(a.n)+"/5"}</span>`}<span aria-hidden="true">⌄</span></div>
+        ${pending?`<small class="fl-at">Przy wejściu za ${coins(a.opening)} potrzeba ${coins(plan)} za odsprzedaż, aby zyskać ${coins(c.target)}.</small>`:""}
         ${sim&&a.sale?`<small class="fl-at">Przy odsprzedaży za ${coins(a.sale)} · ${c.basis==="low"?"Q1":"mediana"}</small>`:""}
       </summary>
       <div class="fl-more">
@@ -179,6 +183,8 @@ const FlipLog=(()=>{
         <div class="fl-rows">
         ${line(label+" · "+when(a.seen),coins(a.bid))}
         ${line("Wejście wg skanu",coins(a.opening))}
+        ${pending?line("Odsprzedaż na zero wg skanu",coins(Flips.breakEven(a.opening,c.extra)))+
+          line("Na "+coins(c.target)+" zysku wg skanu",coins(plan),"fl-gold"):""}
         ${line("Wycena Q1 / mediana / Q3",a.sale?[a.low,a.mid,a.high].map(v=>tc(v)).join(" / "):"–")}
         ${a.peak?line("Najwyższa z "+tc(a.n)+" sprzedaży",coins(a.peak)):""}
         ${line("Max zakup wg "+(c.basis==="low"?"Q1":"mediany"),a.cap>=57?coins(a.cap):"–","fl-gold")}
