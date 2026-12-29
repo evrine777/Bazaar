@@ -87,6 +87,15 @@ assert(decision({...two,market_bid:18000,bid:19000}).includes("Celuj w niższą"
 assert(!/undefined|NaN/.test(decision({...two,market_bid:null,similar:null,bid:21000})));
 assert.equal(verdict({...two,market_bid:null,bid:21000})[0],"no");
 console.log("Pass: similar prices, doubtful estimate, valuation check");
+const knight={value:11270,value_low:9430,value_high:12590,value_target:9600,world:"Vunira",sword:125,level:711,bid:9999};
+assert(/ok\\. 11.?270 TC/.test(forecast(knight)));
+assert(forecast(knight).includes("Wysoki sword"));
+assert(!forecast({...knight,level:950}).includes("Wysoki sword"));
+assert(forecast({...knight,bid:12000}).includes("powyżej"));
+assert.equal(forecast({...knight,value:null}),"");
+assert(worth(knight).includes("Celeście") && !worth(knight).includes("Vunira"));
+assert.equal(worth({...knight,world:"Celesta"}),"");
+console.log("Pass: auction price forecast");
 const listing={...regular,name:"Test One",level:811,confidence:"mocna",
   exiva:{median:45678},exiva_quote:{low:6000,high:30000,label:"arbitrage",access:"account",tc:12345},
   exevo_quote:{access:"pro"}};

@@ -101,6 +101,18 @@ def details(item, doc):
     return d
 
 
+def outcome(a):
+    """(status, cena w TC) zakończonej aukcji albo (None, None), gdy wyniku jeszcze nie ma."""
+    won = number(a.get("winning_bid_tc"))
+    if a.get("owner_cancelled") is True or a.get("status") == "cancelled":
+        return "cancelled", None
+    if won and a.get("status") != "active":
+        return "sold", won
+    if a.get("status") in ("unsold", "no_bids"):
+        return "unsold", number(a.get("minimum_bid_tc"))
+    return None, None
+
+
 def close_ended(store, client, now):
     # Never infer a sale from a disappearing listing or its last observed bid.
     for row in store.rows("final=0 AND end<=? AND end>? ORDER BY end DESC LIMIT ?",
@@ -111,15 +123,13 @@ def close_ended(store, client, now):
             a = client.get(f"/auctions/{aid}")["auction"]
             if a["auction_id"] != aid:
                 continue
-            won = number(a.get("winning_bid_tc"))
-            cancel = a.get("owner_cancelled") is True or a.get("status") == "cancelled"
-            if cancel:
+            status, price = outcome(a)
+            if status == "cancelled":
                 update = dict(status="cancelled", bid=None, bid_type="Cancelled")
-            elif won and a.get("status") != "active":
-                update = dict(status="finished", bid=won, bid_type="Winning Bid")
-            elif a.get("status") in ("unsold", "no_bids"):
-                update = dict(status="finished", bid=number(a.get("minimum_bid_tc")),
-                              bid_type="Minimum Bid")
+            elif status == "sold":
+                update = dict(status="finished", bid=price, bid_type="Winning Bid")
+            elif status == "unsold":
+                update = dict(status="finished", bid=price, bid_type="Minimum Bid")
             else:
                 continue
             store.save({**dict(row), **update})

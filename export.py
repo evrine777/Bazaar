@@ -5,6 +5,7 @@ import json
 import os
 from statistics import median, quantiles
 
+import collector
 import config
 import exiva
 import features
@@ -148,6 +149,7 @@ def build(store, state, rows, valuator, fresh, now):
         "auctions": [auction(store, r) for r in rows],
         "closed": [item for item in closed(store, watch, now) if item["id"] not in active],
         "accuracy": accuracy(store),
+        "collected": collector.summary(store),
         "market": None if valuator is None else market(
             valuator, config.LEVEL_FROM, config.LEVEL_TO, now.date()),
     }

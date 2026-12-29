@@ -137,3 +137,5 @@ Zwykła mediana dla podobnego level i sword myli się o ok. 20%.
     python -m unittest -v
 
 Wycena to średnia z 7 modeli (mniej przypadkowych skoków). Duże gemy ważą w punktacji 7 (wcześniej 3).
+
+Karta pokazuje też **przewidywaną cenę na aukcji** (szacunek dla świata postaci). `collector.py` zbiera wyniki wszystkich Elite Knightów od 700 levelu (tabela `market`); model jeszcze z nich nie korzysta.

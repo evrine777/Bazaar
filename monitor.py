@@ -20,6 +20,7 @@ import requests
 
 import bazaar_hunter
 import bid_alerts
+import collector
 import config
 import export
 import portal_quotes
@@ -337,6 +338,18 @@ def update_flips(store, state, settings):
         print(f"::warning::Flipy bez aktualizacji ({type(exc).__name__}). Zachowuję poprzedni skan.")
 
 
+def collect_market(store, state, settings, now):
+    """Dodatkowy zbiór cen nie może zepsuć skanu ani alertów."""
+    try:
+        collector.collect(store, now)
+    except Blocked as e:
+        hours = settings["blocked_pause_hours"]
+        state.set("blocked_until", (now + timedelta(hours=hours)).isoformat())
+        print(f"STOP: {e}")
+    except Exception as exc:
+        print(f"::warning::Zbiór cen bez aktualizacji ({type(exc).__name__})")
+
+
 def run(store, discord, settings, now=None, online=True):
     now = now or utcnow()
     state = State(store)
@@ -372,6 +385,7 @@ def run(store, discord, settings, now=None, online=True):
     print(f"Wysłane: {done}")
     if online:
         update_flips(store, state, settings)
+        collect_market(store, state, settings, now)
     return done == len(events) and not getattr(discord, "failed", False)
 
 

@@ -355,16 +355,26 @@ function decision(a) {
     <div class="verdictRow">${statusLine(a)}</div>
     ${market != null && market < limit ? `<p class="doubtLine">Podobne szły taniej niż nasz limit okazji. Celuj w niższą kwotę.</p>` : ""}`;
 }
-// Wartość po przeniesieniu i na obecnym świecie postaci.
+// Za ile aukcja pewnie pójdzie (świat postaci), niezależnie od tego, ile warto Ci dać.
+// Na archiwum: knighty 680-800 ze swordem 125+ szły od czerwca drożej niż szacunek modelu.
+const highSword = a => a.sword >= 125 && a.level <= 800;
+function forecast(a) {
+  if (a.value == null) return "";
+  const passed = a.bid != null && a.bid > a.value;
+  const note = passed ? `Bid już przekroczył nasz szacunek ${coins(a.value)}.`
+    : `6 na 10 takich aukcji kończy się między ${tc(a.value_low)} a ${coins(a.value_high)}.`;
+  return `<div class="forecast"><div><span>Przewidywana cena na aukcji</span>
+    <b>${passed ? "powyżej " + coins(a.bid) : "ok. " + coins(a.value)}</b></div>
+    <p>${note}${highSword(a) ? " Wysoki sword przy tym levelu: ostatnio takie postacie często szły drożej." : ""}</p></div>`;
+}
+// Wartość po przeniesieniu na świat docelowy (na własnym świecie pokazuje ją prognoza wyżej).
 function worth(a) {
   if (a.value == null) return "";
   const target = DATA.criteria?.target_world || "Celesta";
   const there = target === "Celesta" ? "na Celeście" : "na " + esc(target);
   const item = (label, value) => `<div><dt>${label}</dt><dd>${coins(value)}</dd></div>`;
-  const rows = a.world === target ? item("Wartość " + there, a.value)
-    : (a.value_target == null ? "" : item("Wartość " + there, a.value_target))
-      + item(`Wartość na ${esc(a.world)} (dziś)`, a.value);
-  return `<dl class="worth">${rows}</dl>`;
+  if (a.world === target || a.value_target == null) return "";
+  return `<dl class="worth">${item("Wartość " + there, a.value_target)}</dl>`;
 }
 function costLine(a) {
   const alt = a.original || a;
@@ -944,6 +954,7 @@ function card(a) {
       ${starButton(a.id)}</div>
     <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
     ${decision(a)}
+    ${forecast(a)}
     ${uncertain(a) ? `<p class="doubtLine">Podobne postacie sprzedawały się typowo za ${coins(a.similar.median)}. Nasza wycena może być zawyżona.</p>` : ""}
     ${worth(a)}
     ${mainStats(a)}
@@ -1179,6 +1190,7 @@ function detail(id) {
         <div class="sub">${esc(a.vocation)} · ${Number(a.level)} lvl · ${esc(a.world)}</div></div>${starButton(a.id)}</div>
       <div class="endRow"><span>Koniec za ${endsIn(a)}</span><span>${when(a.end_utc)}</span></div>
       ${decision(a)}
+      ${forecast(a)}
       ${worth(a)}
       ${mainStats(a)}
       ${perks(a)}
@@ -1285,6 +1297,11 @@ function accuracyStats(items) {
     unsold: unsold.length, overpriced: unsold.filter(i => i.price < i.value).length };
 }
 
+function collectedLine() {
+  const c = DATA.collected;
+  if (!c?.since) return "";
+  return `<div class="card"><h3>Zbieramy własne ceny</h3><p class="small dim">Wszystkie Elite Knighty od 700 levelu, od ${day(c.since)}. Sprzedanych: <b>${tc(c.sold)}</b>, czeka na wynik: <b>${tc(c.waiting)}</b>. Do wyceny włączymy je dopiero po sprawdzeniu, że ją poprawiają.</p></div>`;
+}
 function accuracyCard() {
   const items = DATA.accuracy || [], s = accuracyStats(items);
   const percent = v => `${Math.round(100 * v)}%`;
@@ -1316,7 +1333,7 @@ function marketView() {
   ui.band = band.label;
   const key = ui.strong ? "sword123" : "all";
   const mine = DATA.closed || [];
-  return `${accuracyCard()}<h2>Ceny historyczne</h2>
+  return `${accuracyCard()}${collectedLine()}<h2>Ceny historyczne</h2>
     <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
       <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>

@@ -162,6 +162,10 @@ time.warn{color:var(--warn)}
 .verdictRow{margin-top:12px;display:flex}
 .status{display:inline-flex;align-items:center;font-size:14px;line-height:1.35;font-weight:700;border-radius:10px;padding:7px 11px;background:var(--card2)}
 .verdictRow .status{flex:1;justify-content:center;font-size:16px}
+.forecast{margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--card2)}
+.forecast div{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.forecast span{font-size:14px;color:var(--dim)}.forecast b{font:700 19px/1.25 var(--num);text-align:right;white-space:nowrap}
+.forecast p{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--dim)}
 .status.yes{background:#143c31;color:var(--good)}
 .status.check{background:#3a2e19;color:#ffd58a}
 .status.no{background:#3c222c;color:#ffb0b0}
