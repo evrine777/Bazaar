@@ -19,6 +19,8 @@ import zlib
 from collections import Counter
 
 import numpy as np
+
+import similarity
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from features import FEATURES
@@ -199,6 +201,11 @@ class Valuator:
         self.cut = cut
         self.comparables = Comparables(sales)
         results = backtest(sales)
+        self.comparison_test = None
+        try:
+            self.comparison_test = similarity.study(sales, self.comparables, cut, MARKET_WINDOWS)
+        except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
+            print(f"::warning::Brak testu median ({type(exc).__name__})")
         self.segment = segment_factor(results)
         results = [dict(r, estimate=r["estimate"] * (self.segment if in_segment(r["sale"]) else 1.0))
                    for r in results]

@@ -24,6 +24,7 @@ import exiva
 import features
 import report
 import scoring
+import similarity
 import transfer
 from client import Blocked, Client
 from parser import ParseError, parse_details, parse_list
@@ -154,6 +155,10 @@ def evaluate(row, worlds, valuator, weights, online=True):
 
     similar = valuator.market(v["comps"]) if hasattr(valuator, "market") else None
 
+    display_comps = v["comps"][:5]
+    if v["comps"] and hasattr(valuator, "cut"):
+        display_comps = similarity.closest(x, v["comps"], valuator.cut)
+
     def scenario(cost):
         money = scoring.money(safe, row["bid"], cost, ok, weights,
                               similar["median"] if similar else None)
@@ -175,7 +180,7 @@ def evaluate(row, worlds, valuator, weights, online=True):
         if hours > 24:
             notes.append(f"do końca {hours / 24:.1f} dnia".replace(".", ",") + ", bid może mocno wzrosnąć")
     return {
-        **route, **immediate, "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
+        **route, **immediate, "source_at": d.get("source_at"), "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
         "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
         "quests": x["quests"], "free_quests": ranked["free_quests"], "store": ranked["store"], "store_items": x["store_items"], "bid_type": row["bid_type"], "bid": row["bid"],
@@ -184,7 +189,7 @@ def evaluate(row, worlds, valuator, weights, online=True):
         "confidence": v["confidence"] or "brak wyceny", "reason": v["reason"],
         "transfer": {True: "TAK", False: "NIE", None: "?"}[ok], "transfer_info": why,
         "end_utc": row["end"], "notes": ". ".join(notes),
-        "effects": v["effects"], "structure": v.get("structure"), "braki": ", ".join(d.get("missing", [])), "comps": v["comps"][:5], "asking": v["asking"],
+        "effects": v["effects"], "structure": v.get("structure"), "braki": ", ".join(d.get("missing", [])), "comps": display_comps, "asking": v["asking"],
         "missing_quests": missing, "unknown_quests": unknown,
         "exiva": exiva.reference(row["level"], fetch=online),
         "history": valuator.previous_sales(row["name"]) if valuator else [],

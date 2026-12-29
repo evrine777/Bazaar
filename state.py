@@ -64,6 +64,11 @@ def restore(path=config.DB_PATH):
         except (OSError, EOFError):
             continue
         if healthy(path):
+            # Needed to flag failed attempts without replacing valid rows by an empty export.
+            previous = git("show", f"FETCH_HEAD:{DASHBOARD}", check=False)
+            if not previous.returncode:
+                with open(DASHBOARD, "wb") as file:
+                    file.write(previous.stdout)
             print(f"Przywrócono historię z {name}")
             return
     raise RuntimeError("Zapisana historia jest uszkodzona; przerywam, żeby jej nie nadpisać")

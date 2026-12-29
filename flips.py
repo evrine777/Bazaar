@@ -81,8 +81,12 @@ def vocation(name):
     return VOC.get((name or "None").split()[-1])
 
 
-def archived(row, start, now):
-    if (row["live"] or row["cancelled"] or not row["details"] or not row["has_been_bidded"]
+def archived(row, start, now, include_unsold=False):
+    # Unknown outcomes are never assumed unsold. An asking price is never a sale.
+    sold = row.get("has_been_bidded")
+    if sold is not True and not (include_unsold and sold is False):
+        return
+    if (row["live"] or row["cancelled"] or not row["details"]
             or (row["bid_value"] or 0) < 57 or not row["auction_end"] or not row["scraped_at"]):
         return
     end = stamp(row["auction_end"])
@@ -99,10 +103,10 @@ def archived(row, start, now):
         return
     return (row["character_name"].casefold(), row["world"], voc, row["level"], main,
             skills[main], number(general.get("spent_charm_points")), number(general.get("boss_points")),
-            row["bid_value"], end.date().isoformat(), skills.get("magic_level"))
+            row["bid_value"] if sold else None, end.date().isoformat(), skills.get("magic_level"))
 
 
-def history(now, cache=Path("model-cache/flip-sales-v1.json.gz")):
+def history(now, cache=Path("model-cache/flip-sales-v2.json.gz")):
     day = now.date().isoformat()
     if cache.exists():
         with gzip.open(cache, "rt") as file:
@@ -121,12 +125,12 @@ def history(now, cache=Path("model-cache/flip-sales-v1.json.gz")):
         if start.date().isoformat() <= path.stem <= day:
             for row in pq.read_table(path, columns=cols).to_pylist():
                 try:
-                    record = archived(row, start, now)
+                    record = archived(row, start, now, include_unsold=True)
                 except (KeyError, TypeError, ValueError, IndexError, ParseError):
                     continue
                 if record:
                     unique[row["auction_id"]] = record
-    if not unique:
+    if not any(rec[8] for rec in unique.values()):
         raise ParseError("Puste archiwum")
     rows = list(unique.values())
     cache.parent.mkdir(parents=True, exist_ok=True)
@@ -153,7 +157,8 @@ class Comparisons:
     def __init__(self, sales_rows, worlds):
         self.groups = defaultdict(list)
         self.worlds = worlds
-        self.last = max((s[9] for s in sales_rows), default=None)
+        self.last = max((s[9] for s in sales_rows if s[8] is not None), default=None)
+        self.sales_count = sum(s[8] is not None for s in sales_rows)
         for s in sales_rows:
             group = segment(worlds, s[1])
             if group:
@@ -167,10 +172,15 @@ class Comparisons:
         name = it["character_name"].casefold()
         cp, bp, ml = map(lambda k: number(it.get(k)), ("charm_points", "boss_points", "magic_level"))
         nearby = []
+        sold = unsold = 0
         region = self.worlds[world].get("location")
         for (char, server, _, lvl, _, sk, spent, boss, price, date, magic) in self.groups[voc, skill, group]:
             if abs(lvl - level)*100 > 12*level or abs(sk-value) > 4 or char == name:
                 continue
+            if price is None:
+                unsold += 1
+                continue
+            sold += 1
             cost = abs(lvl - level)*10/level + abs(sk-value)*0.28
             if cp is not None and spent is not None:
                 cost += min(2, abs(cp-spent)/2400)
@@ -191,7 +201,7 @@ class Comparisons:
             if len(prices) == 30:
                 break
         ordered = sorted(prices.values())
-        result = {"n": len(ordered)}
+        result = {"n": len(ordered), "sales_n": sold, "unsold_n": unsold}
         if len(ordered) >= MIN_N:
             result.update(low=quartile(ordered, 1), mid=quartile(ordered, 2), high=quartile(ordered, 3))
         return result
@@ -231,7 +241,7 @@ def build(market, sold, worlds):
     rows.sort(key=lambda r: (r["end"], r["id"]))
     return dict(schema=1, at=market["at"], partial=market["partial"] or skipped > 0,
                 reported=market["total"], scanned=len(market["items"]), skipped=skipped,
-                last_sale=index.last, history=len(sold), rows=rows)
+                last_sale=index.last, history=index.sales_count, rows=rows)
 
 
 def publish(store, state, pause_hours):

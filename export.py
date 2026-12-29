@@ -19,7 +19,7 @@ SWORD_BANDS = [("do 114", 0, 114), ("115-119", 115, 119), ("120-122", 120, 122),
 
 
 def trim(sale):
-    return {k: sale[k] for k in SALE_FIELDS}
+    return {k: sale.get(k) for k in (*SALE_FIELDS, "world", "greater_gems")}
 
 
 def bid_history(store, auction_id):
@@ -76,7 +76,9 @@ def accuracy(store):
     for r in store.accuracy():
         item = dict(r)
         item["sold"] = item.pop("bid_type") == "Winning Bid"
-        gems = json.loads(item.pop("details", None) or "{}").get("gems")
+        details = json.loads(item.pop("details", None) or "{}")
+        item["sword"] = details.get("sword")
+        gems = details.get("gems")
         item["greater_gems"] = None if gems is None else sum(
             g["gem"].startswith("Greater") for g in gems)
         out.append(item)
@@ -126,6 +128,7 @@ def market(valuator, level_from, level_to, today):
                        if s["sword"] >= 123][:40],
             "exiva": exiva.reference(low, fetch=False)})
     return {"archive_until": valuator.last, "transactions": len(valuator.sales),
+            "comparison_test": getattr(valuator, "comparison_test", None),
             "correction": round(valuator.factor, 3),
             "segment_correction": round(valuator.segment, 3), "bands": bands}
 
@@ -160,3 +163,19 @@ def write(data, path=PATH):
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
                   default=float)
     os.replace(path + ".tmp", path)
+
+
+def failed_attempt(state, now, path=PATH):
+    """Update status only. Keep auction, model and successful-scan timestamps intact."""
+    try:
+        with open(path, encoding="utf-8") as file:
+            snapshot = json.load(file)
+    except (FileNotFoundError, ValueError):
+        return False
+    if (not isinstance(snapshot, dict) or snapshot.get("schema") != SCHEMA
+            or not isinstance(snapshot.get("status"), dict) or not snapshot["status"].get("last_ok")):
+        return False
+    snapshot["status"].update(fresh=False, attempt_at=now.isoformat(),
+                              blocked_until=state.get("blocked_until"), failures=state.get("fails", 0))
+    write(snapshot, path)
+    return True

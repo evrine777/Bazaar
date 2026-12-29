@@ -372,7 +372,7 @@ NOW = dt.datetime(2027, 1, 1, 12, tzinfo=dt.timezone.utc)
 
 
 def auction(hours=72, bid=9000, **change):
-    row = {"id": 1, "name": "Test", "level": 850, "world": "Alpha", "sword": 125, "charm": 9000,
+    row = {"id": 1, "source_at": NOW.isoformat(), "extra_cost": 0, "name": "Test", "level": 850, "world": "Alpha", "sword": 125, "charm": 9000,
            "boss": 7000, "greater_gems": 1, "mastery": 1, "score": 60, "transfer": "TAK",
            "bid": bid, "bid_type": "Current Bid", "value": 15000, "value_low": 12000,
            "value_high": 17000, "max_bid": 11000, "confidence": "średnia", "reason": "",

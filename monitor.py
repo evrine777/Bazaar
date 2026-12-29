@@ -22,6 +22,7 @@ import bazaar_hunter
 import bid_alerts
 import collector
 import config
+import decision
 import export
 import portal_quotes
 from client import Blocked, Client
@@ -134,18 +135,15 @@ class State:
                 bid_alerts.mark(self.db, event)
 
 
-def attractive(r, settings):
+def attractive(r, settings, now=None):
     if r["bid"] is None:
         return False
     if r["id"] in settings["watch_ids"]:
         return True
-    budget = settings["budget_tc"]
-    if r["transfer"] != "TAK" or (budget is not None and r["bid"] + r.get("extra_cost", 0) > budget):
-        return False
-    if r["value"] is None:
+    verdict = decision.signal(r, now or utcnow(), settings["budget_tc"])
+    if verdict == "unvalued":
         return settings["include_unvalued"] and r["score"] >= settings["unvalued_min_score"]
-    return (r["max_bid"] is not None and r["bid"] <= r["max_bid"]
-            and r["score"] >= settings["min_score"])
+    return verdict == "worth" and r["score"] >= settings["min_score"]
 
 
 def plan(rows, sent, settings, now):
@@ -158,7 +156,7 @@ def plan(rows, sent, settings, now):
         marks = sent.get(r["id"], {})
         started = r["bid_type"] == "Current Bid"
         if "new" not in marks:
-            if attractive(r, settings):
+            if attractive(r, settings, now):
                 keys = ["new", "bid"] + (["licytacja"] if started else [])
                 # progi już minięte: nie wysyłaj osobno "kończy się" zaraz po "nowa"
                 keys += [f"end:{t}" for t in settings["ending_hours"] if hours <= t]
@@ -168,7 +166,8 @@ def plan(rows, sent, settings, now):
         watched = r["id"] in settings["watch_ids"]
         if not watched and (r["transfer"] != "TAK" or "above" in marks):
             continue
-        above = r["max_bid"] is not None and r["bid"] > r["max_bid"]
+        limit = decision.ceiling(r, settings["budget_tc"])
+        above = limit is not None and r["bid"] > limit
         keys, kind = [], None
         changed = r["bid"] != marks.get("bid") or (started and "licytacja" not in marks)
         if settings["bid_changes"] and changed:
@@ -181,7 +180,10 @@ def plan(rows, sent, settings, now):
         if kind:
             previous = marks.get("bid") if marks.get("bid") != r["bid"] else None
             other.append({"row": r, "type": kind, "marks": keys, "previous": previous})
-    return other + new[: settings["max_new_per_run"]]
+    events = other + new[: settings["max_new_per_run"]]
+    for event in events:
+        event["limit"] = decision.ceiling(event["row"], settings["budget_tc"])
+    return events
 
 
 def tc(value):
@@ -206,12 +208,19 @@ def embed(event):
         price += f" (poprzednio {tc(event['previous'])})"
     if event.get("first_bid"):
         price += " · pierwsza oferta"
+    limit = event.get("limit", decision.ceiling(r))
     if r["value"] is None:
         worth = f"Brak wyceny: {r['reason'][:150]}"
     else:
         worth = (f"Wartość ok. {tc(r['value'])} TC ({tc(r['value_low'])}–{tc(r['value_high'])}), "
-                 f"maks. oferta **{tc(r['max_bid'])} TC**\n"
+                 f"maks. oferta **{tc(limit)} TC**\n"
                  f"Dane do wyceny: {r['confidence']}")
+    if event.get("stale"):
+        worth += "\n⚠️ Sprawdź bieżący bid na Tibia.com"
+    elif decision.caution(r):
+        worth += "\n⚠️ " + decision.caution(r)
+    if r.get("source_at"):
+        worth += f" · odczyt <t:{int(datetime.fromisoformat(r['source_at']).timestamp())}:R>"
     lines = [
         f"{r['level']} level, sword {r['sword']}, {r['world']}", price, worth,
         f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])}",
@@ -358,6 +367,8 @@ def run(store, discord, settings, now=None, online=True):
         bid_alerts.seed_previous(state.db, store, state.get("seen_ids"))
     if not scan_safely(store, state, discord, settings, now):
         print("Brak nowego skanu. Zachowuję ostatnie poprawne dane.")
+        if online:
+            export.failed_attempt(state, now)
         until = state.get("blocked_until")
         if online and (not until or now >= datetime.fromisoformat(until)):
             update_flips(store, state, settings)
@@ -368,6 +379,8 @@ def run(store, discord, settings, now=None, online=True):
     for row in rows:
         store.save_prediction(row, now)
     dashboard = export.build(store, state, rows, valuator, True, now)
+    dashboard["policy"] = dict(decision.POLICY, min_score=settings["min_score"])
+    dashboard["status"]["attempt_at"] = now.isoformat()
     dashboard["status"]["skipped_stale"] = getattr(store, "skipped_stale", 0)
     if online:
         portal_quotes.add_exevo(dashboard)
@@ -380,12 +393,20 @@ def run(store, discord, settings, now=None, online=True):
     events = plan(rows, state.sent(), settings, alert_now)
     if track_rank_bids:
         events = bid_alerts.merge(state.db, rows, events, alert_now)
+    for event in events:
+        event["limit"] = decision.ceiling(event["row"], settings["budget_tc"])
+        event["stale"] = decision.stale(event["row"], alert_now)
     print(f"Alerty do wysłania: {len(events)}")
     done = deliver(discord, state, events, now)
     print(f"Wysłane: {done}")
     if online:
         update_flips(store, state, settings)
-        collect_market(store, state, settings, now)
+        if not state.get("flip_pause") or utcnow() >= datetime.fromisoformat(state.get("flip_pause")):
+            collect_market(store, state, settings, utcnow())
+        dashboard["collected"] = collector.summary(store)
+        dashboard["status"]["blocked_until"] = state.get("blocked_until")
+        dashboard["status"]["completed_at"] = utcnow().isoformat()
+        export.write(dashboard)
     return done == len(events) and not getattr(discord, "failed", False)
 
 

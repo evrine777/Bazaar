@@ -1,8 +1,8 @@
-"""Ceny wszystkich Elite Knightów od 700 levelu: materiał do przyszłej, lepszej wyceny.
+"""Ceny Elite Knightów od 700 levelu: materiał do przyszłej, lepszej wyceny.
 
 Publiczne archiwum sprzedaży bywa spóźnione, więc zbieramy wyniki sami, także dla
 postaci spoza Twoich kryteriów. Ten zbiór nie trafia do rankingu, alertów ani
-(na razie) do modelu. Zapytań jest mało: jedna strona listy na przebieg i najwyżej
+(na razie) do modelu. Zapytań jest mało: paginacja do końca okna 72 h i najwyżej
 kilka opisów i wyników.
 """
 
@@ -21,11 +21,16 @@ NEW_PER_RUN = 8
 RESULTS_PER_RUN = 8
 GIVE_UP = timedelta(days=7)   # tyle czekamy na wynik
 MAX_ERRORS = 3
+PAGE_LIMIT = 8
+PAGE_SIZE = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS market(
   auction_id INTEGER PRIMARY KEY, name TEXT, level INTEGER, world TEXT, end TEXT,
   details TEXT, added_at TEXT, status TEXT, price INTEGER, checked_at TEXT);
+CREATE TABLE IF NOT EXISTS market_scan(
+  id INTEGER PRIMARY KEY, seen_at TEXT, pages INTEGER, partial INTEGER, candidates INTEGER,
+  pending_details INTEGER);
 CREATE TABLE IF NOT EXISTS market_tries(auction_id INTEGER PRIMARY KEY, tried_at TEXT);
 """
 ERRORS = (requests.RequestException, KeyError, TypeError, ValueError, AttributeError, ParseError)
@@ -41,13 +46,54 @@ def add(store, header, details, now):
              header["end"], json.dumps(keep), now.isoformat(timespec="seconds")))
 
 
+def nearby(client, now):
+    """Deduplicate overlapping pages. Keep partial results, never bypass a block."""
+    seen, candidates = set(), {}
+    partial = False
+    for page in range(1, PAGE_LIMIT + 1):
+        try:
+            data = client.get(f"/auctions/current?page_size={PAGE_SIZE}&page={page}"
+                              f"&min_level={MIN_LEVEL}&sort=ending_soon")
+            items, total = data.get("items"), data.get("total")
+            if not isinstance(items, list):
+                raise ParseError("Brak listy aukcji")
+        except ERRORS:
+            if page == 1:
+                raise
+            return list(candidates.values()), page - 1, True
+        prior = len(seen)
+        beyond = False
+        for item in items:
+            try:
+                aid = int(item["auction_id"])
+                if aid in seen:
+                    partial = True
+                    continue
+                seen.add(aid)
+                end = live_feed.stamp(item["ends_at"])
+                if end > now + HORIZON:
+                    beyond = True
+                elif (now < end and item["status"] == "active"
+                      and item["vocation"] in ("Elite Knight", "Knight")
+                      and int(item["level"]) >= MIN_LEVEL):
+                    candidates[aid] = item
+            except ERRORS:
+                partial = True
+        if beyond or (type(total) is int and len(seen) >= total):
+            break
+        if not items or len(seen) == prior:
+            partial |= bool(items) or (type(total) is int and len(seen) < total)
+            break
+        if type(total) is not int and len(items) < PAGE_SIZE:
+            break
+    else:
+        partial = True
+    return list(candidates.values()), page, partial
+
+
 def collect_new(store, client, now, wiki):
     known = {r[0] for r in store.db.execute("SELECT auction_id FROM market")}
-    data = client.get(f"/auctions/current?page_size=50&page=1&min_level={MIN_LEVEL}"
-                      "&sort=ending_soon")
-    items = data.get("items")
-    if not isinstance(items, list):
-        raise ParseError("Brak listy aukcji")
+    items, pages, partial = nearby(client, now)
     ours = {r["auction_id"]: r for r in store.rows("details IS NOT NULL")}
     tried = dict(store.db.execute("SELECT auction_id, tried_at FROM market_tries").fetchall())
     fetched = errors = 0
@@ -55,10 +101,7 @@ def collect_new(store, client, now, wiki):
     for item in sorted(items, key=lambda i: tried.get(i.get("auction_id"), "")):
         try:
             aid = int(item["auction_id"])
-            end = live_feed.stamp(item["ends_at"])
-            if (aid in known or item["status"] != "active" or not now < end <= now + HORIZON
-                    or item["vocation"] not in ("Elite Knight", "Knight")
-                    or int(item["level"]) < MIN_LEVEL):
+            if aid in known:
                 continue
             header = live_feed.header(item)
             # Postacie z Twojego skanu mamy już opisane: bez dodatkowych zapytań.
@@ -77,11 +120,18 @@ def collect_new(store, client, now, wiki):
                 if d.get("details_version") != auction_details.VERSION:
                     continue
             add(store, header, d, now)
+            known.add(aid)
         except ERRORS as exc:
             errors += 1
             print(f"Zbiór cen: pomijam aukcję ({type(exc).__name__})")
             if errors >= MAX_ERRORS:
                 break
+
+    pending = sum(int(item["auction_id"]) not in known for item in items)
+    with store.db:
+        store.db.execute("INSERT OR REPLACE INTO market_scan VALUES (1,?,?,?,?,?)",
+                         (now.isoformat(timespec="seconds"), pages, int(partial), len(items), pending))
+    print(f"Zbiór EK: {pages} str., {len(items)} w oknie 72 h, braki opisów: {pending}, częściowy: {partial}")
 
 
 def collect_results(store, client, now):
@@ -122,5 +172,9 @@ def summary(store):
     store.db.executescript(SCHEMA)
     row = store.db.execute(
         "SELECT COUNT(CASE WHEN status='sold' THEN 1 END), COUNT(CASE WHEN status IS NULL THEN 1 END),"
-        " MIN(added_at) FROM market").fetchone()
-    return {"sold": row[0], "waiting": row[1], "since": row[2]}
+        " MIN(added_at), COUNT(CASE WHEN status='unsold' THEN 1 END),"
+        " COUNT(CASE WHEN status='unknown' THEN 1 END), COUNT(CASE WHEN status='cancelled' THEN 1 END)"
+        " FROM market").fetchone()
+    scan = store.db.execute("SELECT * FROM market_scan WHERE id=1").fetchone()
+    return dict(sold=row[0], waiting=row[1], since=row[2], unsold=row[3],
+                unknown=row[4], cancelled=row[5], scan=dict(scan) if scan else None)
