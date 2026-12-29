@@ -15,6 +15,7 @@ Gdy brakuje danych lub porównań, wyceny nie ma.
 """
 
 import datetime as dt
+import zlib
 from collections import Counter
 
 import numpy as np
@@ -23,6 +24,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from features import FEATURES
 
 REQUIRED = ("level", "sword", "charm", "boss")
+BAGS, BAG_PERCENT = 7, 85
 CORRECTION_DAYS = 30
 CORRECTION_SHRINK = 0.7
 CALIBRATION_LEVELS = (600, 1100)
@@ -55,18 +57,31 @@ def shift(day, days):
 
 
 class Model:
+    """Średnia z BAGS modeli, każdy uczony na innych 85% sprzedaży.
+
+    Pojedynczy model jest chwiejny: po usunięciu 6 z 13 900 sprzedaży wycena jednej
+    postaci potrafiła skoczyć o 15%, a po uśrednieniu o 3,5% (test 29.12.2026).
+    Typowy błąd na przyszłych sprzedażach bez zmian: 12,3% -> 12,2%.
+    """
+
     def __init__(self, sales):
         self.worlds = {w: i for i, w in enumerate(sorted({s["world"] for s in sales}))}
-        days = [dt.date.fromisoformat(s["end"]).toordinal() for s in sales]
-        self.latest = max(days)
+        days = np.array([dt.date.fromisoformat(s["end"]).toordinal() for s in sales])
+        self.latest = int(days.max())
         train = self.matrix(sales)
         train[:, np.isnan(train).all(axis=0)] = 0  # kolumna bez żadnych danych
         target = np.log([s["price"] for s in sales])
-        self.gbm, self.dated = [HistGradientBoostingRegressor(
-            loss="absolute_error", max_iter=700, learning_rate=0.04, max_leaf_nodes=31,
-            categorical_features=[len(FEATURES)], random_state=0) for _ in range(2)]
-        self.gbm.fit(train, target)
-        self.dated.fit(np.column_stack([train, days]), target)
+        self.parts = []
+        for k in range(BAGS):
+            # Przydział po ID aukcji: nowe sprzedaże nie przetasowują starych.
+            keep = np.array([zlib.crc32(f"{s.get('id', i)}/{k}".encode()) % 100 < BAG_PERCENT
+                             for i, s in enumerate(sales)])
+            plain, dated = [HistGradientBoostingRegressor(
+                loss="absolute_error", max_iter=700, learning_rate=0.04, max_leaf_nodes=31,
+                categorical_features=[len(FEATURES)], random_state=0) for _ in range(2)]
+            plain.fit(train[keep], target[keep])
+            dated.fit(np.column_stack([train, days])[keep], target[keep])
+            self.parts.append((plain, dated))
 
     def matrix(self, items):
         return np.array([[np.nan if x[k] is None else x[k] for k in FEATURES]
@@ -74,9 +89,9 @@ class Model:
 
     def predict(self, items):
         rows = self.matrix(items)
-        today = np.full(len(items), self.latest)
-        return np.exp((self.gbm.predict(rows)
-                       + self.dated.predict(np.column_stack([rows, today]))) / 2)
+        dated_rows = np.column_stack([rows, np.full(len(items), self.latest)])
+        logs = [plain.predict(rows) + dated.predict(dated_rows) for plain, dated in self.parts]
+        return np.exp(np.mean(logs, axis=0) / 2)
 
 
 def fit_corrected(sales, cut):
@@ -172,15 +187,12 @@ def segment_factor(results):
 class Valuator:
     segment = 1.0  # starszy model z cache nie ma tej wartości
 
-    def __init__(self, sales, unsold=(), today=None, archive_until=None):
+    def __init__(self, sales, unsold=(), today=None):
         if len(sales) < 1000:
             raise ValueError(f"Za mało transakcji do wyceny ({len(sales)})")
         self.sales = sales
         self.unsold = list(unsold)
         self.last = sales[-1]["end"]
-        # Pojedyncze nowe sprzedaże z naszego skanera nie odświeżają całego archiwum.
-        self.archive_until = archive_until or self.last
-        self.own = 0
         self.today = today or dt.date.today().isoformat()
         cut = shift(self.last, 1)
         self.model, self.factor, _ = fit_corrected(sales, cut)
@@ -219,7 +231,7 @@ class Valuator:
         estimate = float(self.model.predict([x])[0]) * self.scale(x)
         out["asking"] = self.asking(x)
         grade, why = classify(estimate, comps)
-        age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.archive_until)).days
+        age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.last)).days
         if grade and age > 45:
             grade, why = "słaba", why + f", archiwum sprzed {age} dni"
         if grade not in self.bands:

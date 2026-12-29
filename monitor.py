@@ -282,7 +282,7 @@ def scan_safely(store, state, discord, settings, now):
     return True
 
 
-def get_valuator(today, store=None):
+def get_valuator(today):
     """Model uczony raz dziennie i trzymany w cache; w razie awarii wczorajszy."""
     cached = None
     try:
@@ -290,8 +290,8 @@ def get_valuator(today, store=None):
             cached = pickle.load(f)
     except Exception as e:  # brak pliku albo niezgodny format: uczymy od nowa
         print(f"Brak modelu w cache ({type(e).__name__})")
-    # Model z cache bez daty archiwum pochodzi ze starszej wersji.
-    if cached and cached["day"] == today and "archive_until" in cached["valuator"].__dict__:
+    # Model z cache bez uśredniania pochodzi ze starszej wersji.
+    if cached and cached["day"] == today and "parts" in cached["valuator"].model.__dict__:
         return cached["valuator"]
     try:
         fresh = bazaar_hunter.load_valuator()
@@ -350,7 +350,7 @@ def run(store, discord, settings, now=None, online=True):
             update_flips(store, state, settings)
         return False
     seen = set(state.get("seen_ids") or [])
-    valuator = get_valuator(now.date().isoformat(), store) if online else None
+    valuator = get_valuator(now.date().isoformat()) if online else None
     rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
     for row in rows:
         store.save_prediction(row, now)

@@ -29,26 +29,6 @@ def update_archive():
         subprocess.run(git + ["reset", "-q", "--hard", "FETCH_HEAD"], check=True)
 
 
-def own(store, known):
-    """Sprzedaże zapisane przez nasz skaner, których nie ma w archiwum (`known`: jego ID).
-
-    Archiwum bywa spóźnione, a ceny się zmieniają (np. po aktualizacji gemów), więc
-    wycena uczy się też z wyników aukcji, które sami śledziliśmy.
-    """
-    out = []
-    for r in store.rows("final=1 AND status='finished' AND bid_type='Winning Bid' "
-                        "AND details IS NOT NULL"):
-        if r["auction_id"] in known or not r["bid"]:
-            continue
-        item = features.from_scan(r["level"], r["world"], json.loads(r["details"]))
-        # Bez pełnego opisu postaci taka sprzedaż myliłaby model.
-        if any(item[k] is None for k in ("sword", "charm", "boss", "greater_gems")):
-            continue
-        item.update(id=r["auction_id"], name=r["name"], end=r["end"][:10], price=r["bid"])
-        out.append(item)
-    return out
-
-
 def load(path=None):
     """Zwraca (transakcje, oferty_niesprzedane) dla Knightów."""
     import pyarrow.parquet as pq

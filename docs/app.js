@@ -1317,7 +1317,7 @@ function marketView() {
   const key = ui.strong ? "sword123" : "all";
   const mine = DATA.closed || [];
   return `${accuracyCard()}<h2>Ceny historyczne</h2>
-    <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}${m.own_sales ? `, do tego ${tc(m.own_sales)} nowszych sprzedaży z naszego skanera` : ""}. Bieżący miesiąc może być niepełny.</p>
+    <p class="small dim" style="margin-bottom:10px">Knighty, ${tc(m.transactions)} transakcji od level 300. Archiwum do ${day(m.archive_until)}. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
       <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>
     <div class="card"><h3>Mediana miesięczna, TC</h3>
