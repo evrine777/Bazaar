@@ -294,7 +294,7 @@ def get_valuator(today, store=None):
     if cached and cached["day"] == today and "archive_until" in cached["valuator"].__dict__:
         return cached["valuator"]
     try:
-        fresh = bazaar_hunter.load_valuator(store=store)
+        fresh = bazaar_hunter.load_valuator()
     except Exception as e:  # np. uszkodzone archiwum: alerty mają działać dalej
         print(f"Nie udało się nauczyć wyceny: {type(e).__name__}: {e}")
         fresh = None
