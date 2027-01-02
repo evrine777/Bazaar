@@ -4,7 +4,7 @@ Monitor i wycena Elite Knightów z Tibia Char Bazaar, z myślą o transferze na 
 Bez ręcznego wpisywania danych.
 
 ## Automat na GitHub Actions
-Skany idą co ok. 30 minut: po każdym przebiegu **Bazaar Hunter Live** (`hunter-live.yml`) budzik `hunter-timer.yml` czeka na **Wait timer** środowiska `co-30-minut` (Settings → Environments, wartość 25) i startuje następny. Harmonogram o :00 i :30 jest zapasem, który wznawia łańcuch, bo GitHub często opóźnia lub pomija takie starty. Skan startuje też po zmianach kodu skanera. Nagłówek pokazuje godzinę skanu i po rozwinięciu jego wiek. Aktywna karta sprawdza aktualizacje co 5 minut. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie Discord są włączone w `alerts.json`. Zmiany bidów dotyczą całego rankingu EK. Poprzedni workflow Bazaar Hunter jest wyłączony.
+Skany idą co ok. 30 minut: po każdym przebiegu **Bazaar Hunter Live** (`hunter-live.yml`) budzik `hunter-timer.yml` czeka na **Wait timer** środowiska `co-30-minut` (Settings → Environments, wartość 25) i startuje następny. Harmonogram o :00 i :30 jest zapasem, który wznawia łańcuch, bo GitHub często opóźnia lub pomija takie starty. Skan startuje też po zmianach kodu skanera. Nagłówek pokazuje godzinę skanu i po rozwinięciu jego wiek. Aktywna karta sprawdza aktualizacje co 5 minut. Sekret DISCORD_WEBHOOK_URL pozostaje w GitHub Actions. Alerty i dzienne podsumowanie Discord są włączone w `alerts.json`. Zmiany bidów dotyczą rankingu wybranego w `settings.json` i aukcji z `watch_ids`. Poprzedni workflow Bazaar Hunter jest wyłączony.
 
 | Plik | Rola |
 |---|---|
@@ -16,9 +16,21 @@ Skany idą co ok. 30 minut: po każdym przebiegu **Bazaar Hunter Live** (`hunter
 ## Dashboard
 [Bazaar Hunter](https://evrine777.github.io/Bazaar/) korzysta z GitHub Pages (folder `docs`) i czyta skany z gałęzi `bazaar-data`. Osobna kopia w Sites wymaga oddzielnej aktualizacji kodu. Na własnym komputerze skopiuj pliki `data.json`, `flips.json` i `flip-results.json` do `docs/` i uruchom `python -m http.server -d docs`.
 
+### Aktualizacje aplikacji na iPhonie
+
+Panel sprawdza na GitHub Pages aktualny plik `index.html` po uruchomieniu, powrocie na ekran i po kliknięciu „Odśwież”. Nowa wersja może przeładować stronę automatycznie, jeśli użytkownik nie edytuje danych. Podczas pracy wyświetla przycisk aktualizacji. Nie czyści danych lokalnych, zachowuje zakładkę i nie wymaga usuwania ikony. Przy publikowaniu zmian kodu zwiększ wersję `?v=` odpowiedniego pliku JS/CSS w `docs/index.html`.
+
+### Wybór skilla EK
+
+Przełącznik nad rankingiem pokazuje liczbę aktywnych aukcji przed lokalnymi filtrami. Domyślnie otwiera się **Axe 123+**. Widok **Sword 120+** zachowuje wcześniejszy zakres skanera. Radar domyślnie szuka skilla 123+ w obu profilach. Zmiana broni nie kasuje ustawień charmów, boss points, budżetu, obserwowanych ani porównania. Panel pamięta wybór na urządzeniu.
+
+Skaner pobiera dwie osobne listy, sprawdza rzeczywiste wartości obu skilli i zapisuje jedną historię bidów na aukcję. Model dostaje dwie oddzielne cechy. Sprzedaże porównawcze, przedziały błędu i korekta dla mocnych EK są dobierane według skilla. Punktacja stosuje tę samą krzywą i wagę z `weights.json` (`sword`) dokładnie raz. W `data.json` pole `auctions` zachowuje widok Sword. Pola `axe_auctions` i `axe_market` zawierają widok Axe i jego rynek.
+
+W `settings.json` pola `min_axe` i `min_sword` określają zakres skanowania. Pole `weapon` (`axe` lub `sword`) steruje Discordem. Przełączanie na telefonie jest lokalne. Flipy mają niezależne filtry.
+
 ### Radar i ustawienia
 
-[Radar](https://evrine777.github.io/Bazaar/#radar) pokazuje trzy pierwsze propozycje, aukcje kończące się do 6 godzin, nowości i zmiany bidów w ciągu 24 godzin. Radar uwzględnia budżet z transferem. Pozostałe filtry rankingu są niezależne. Domyślne preferencje „Mój EK” to poziom 800–900, sword 123+ i 10 000 charm points. Przy takim samym werdykcie i dopasowaniu rozstrzygają najpierw boss points. Brak questu na liście wymaga sprawdzenia nagrody. Profil nie zmienia prognoz.
+[Radar](https://evrine777.github.io/Bazaar/#radar) pokazuje trzy pierwsze propozycje, aukcje kończące się do 6 godzin, nowości i zmiany bidów w ciągu 24 godzin. Radar uwzględnia budżet z transferem. Pozostałe filtry rankingu są niezależne. Domyślne preferencje „Mój EK” to poziom 800–900, wybrany skill 123+ i 10 000 charm points. Przy takim samym werdykcie i dopasowaniu rozstrzygają najpierw boss points. Brak questu na liście wymaga sprawdzenia nagrody. Profil nie zmienia prognoz.
 
 W [Ustawieniach](https://evrine777.github.io/Bazaar/#settings) możesz otwierać Radar na start, zapisać wyszukiwanie i pobrać prywatną kopię JSON. Zawiera m.in. budżet, obserwowane, profile, lokalne wyceny i transakcje. Zapis dotyczy jednej przeglądarki. Plik jest niezaszyfrowany. Nie publikuj go w repozytorium. Import łączy obserwowane i profile, chroni nowsze transakcje i sprawdza ID, nazwę oraz koniec aukcji przy wycenach. Publiczny `settings.json` steruje skanerem i Discordem.
 
@@ -94,7 +106,7 @@ Po aktualizacji z etapu 1 zostaw plik `bazaar.db`; szczegóły trwających aukcj
 
 Wagi zmieniają tylko ocenę 0-100. Nie zmieniają szacunku w TC.
 
-Ocena premiuje: sword od 120 (od 124 dużo wyżej), level od 700 (im wyższy tym lepiej, 800+
+Ocena premiuje wybrany skill od 120 (od 124 dużo wyżej), level od 700 (im wyższy tym lepiej, 800+
 najbardziej), charm 10 000+, boss points od 5 000, Soul War i Primal Ordeal do zrobienia,
 liczbę questów, gemy, mastery, outfity, mounty, rzeczy ze store (gdy opis aukcji je podaje)
 i postacie, które już są na Celeście. Progi i wagi są w `weights.json`.
@@ -110,18 +122,18 @@ Wynik to średnia dwóch modeli: jeden zna tylko cechy postaci, drugi także dzi
 W cenie są też liczby rzeczy ze store. Porównanie z poprzednią wersją (27.12.2026): dla lvl 700+
 i sword 120+ typowy błąd 12,3% → 11,8% (n=903), czyli poprawa mała. Przy bardzo bogatym store
 model myli się bardziej. Questy, gemy po modach i broń nie zmniejszały błędu, więc ich w cenie nie ma.
-Dla levelu 700-1100 i sword 115+ dochodzi druga korekta z dwóch ostatnich testów wstecznych
+Dla levelu 700-1100 i wybranego skilla 115+ dochodzi druga korekta z dwóch ostatnich testów wstecznych
 (sprawdzenie 26.12.2026, n=579: typowy błąd 13,5% → 12,0%, zawyżenia o ponad 20% z 26% do 18%).
 
 **Sprawdzian wyceny:** skaner zapamiętuje ostatnią wycenę przed końcem aukcji i po zakończeniu
 zestawia ją z ceną sprzedaży (zakładka Rynek). Karta aukcji pokazuje też mediany podobnych
 postaci. Gdy nasza kwota jest ponad 15% wyższa od sprzedanych, zapas jest oznaczony jako niepewny.
-Cechy: level, sword, magic, shielding, charm, boss, promotion points, animus, mounty, outfity,
+Cechy modelu to level, sword, axe, magic, shielding, charm, boss, promotion points, animus, mounty, outfity,
 achievement points, charm expansion, prey slot, weekly expansion, gemy (w tym greater), fragmenty,
 proficiencies, mastery, tiery przedmiotów, rzeczy ze store, świat.
 
-Wyceny **nie ma**, gdy: brakuje level, sword, charm lub boss; level jest poza 400-1500; jest mniej niż
-3 porównywalne sprzedaże z 180 dni (level ±40, sword ±2, charm ±2500); model różni się od ich
+Wyceny **nie ma**, gdy: brakuje levelu, wybranego skilla, charm lub boss; level jest poza 400-1500; jest mniej niż
+3 porównywalne sprzedaże z 180 dni (level ±40, wybrany skill ±2, charm ±2500); model różni się od ich
 mediany o ponad 40%.
 
 ## Jak bardzo się myli (test z 24.12.2026)

@@ -26,6 +26,7 @@ let DATA = null;
 const verifiedPro = new Map();
 let loadError = "";
 const ui = {
+  weapon:load_("weapon","axe")==="sword"?"sword":"axe",
   wait: load_("wait", false), compact: load_("compact",false), returnTo:"ranking",
   filters: load_("filters", {}), watch: load_("watch", { add: [], remove: [] }),
   compare: load_("compare", []), sort: load_("sort", "score"), band: null, strong: true,
@@ -44,9 +45,17 @@ function validScan(data) {
   if (data?.schema!==1 || !Number.isFinite(Date.parse(data.status?.last_ok)) ||
       !Number.isFinite(Date.parse(data.generated_at)) || !data.criteria || !data.costs ||
       !data.score_weights || !data.safety_margin || !Array.isArray(data.auctions)) return false;
+  if (data.axe_auctions!==undefined && !Array.isArray(data.axe_auctions)) return false;
   const ids=new Set();
+  for(const a of data.axe_auctions||[]){
+    if(!a?.id || a.weapon!=="axe" || !Number.isInteger(a.axe) || a.axe<(data.criteria.min_axe??123) ||
+       ids.has(a.id) || !a.transfer_kind || !Number.isFinite(Date.parse(a.end_utc)) ||
+       !a.parts || !Array.isArray(a.bid_history) || !Array.isArray(a.previous_sales)) return false;
+    ids.add(a.id);
+  }
+  ids.clear();
   for (const a of data.auctions) {
-    if (!a?.id || ids.has(a.id) || !a.transfer_kind || !Number.isFinite(Date.parse(a.end_utc)) ||
+    if (!a?.id || a.weapon==="axe" || ids.has(a.id) || !a.transfer_kind || !Number.isFinite(Date.parse(a.end_utc)) ||
         !a.parts || !Array.isArray(a.bid_history) || !Array.isArray(a.previous_sales)) return false;
     ids.add(a.id);
   }
@@ -62,7 +71,7 @@ async function readData(url) {
     if (!r.ok) throw new Error(r.status === 404 ? "brak" : `HTTP ${r.status}`);
     const data = await r.json();
     if (!validScan(data)) throw new Error("nieznany format danych");
-    for(const a of data.auctions) {
+    for(const a of [...data.auctions,...(data.axe_auctions||[])]) {
       if(a.exevo_quote?.access==="pro" && Number.isFinite(Date.parse(a.exevo_quote.at)))
         verifiedPro.set(a.id,{at:a.exevo_quote.at,end:a.end_utc,name:a.name});
       else if(a.exevo_quote?.tc) verifiedPro.delete(a.id);
@@ -104,7 +113,28 @@ const plTime = (iso, precise = false) => iso ? new Date(iso).toLocaleString("pl-
   ...(precise ? {second:"2-digit", timeZoneName:"short"} : {})
 }) : "Brak terminu";
 const coins = v => num(v) === null ? "–" : tc(v) + " TC";
-const baseRows = () => (DATA?.auctions || []).filter(a => Date.parse(a.end_utc) > Date.now());
+// Old snapshots contain only Sword. Never re-label them while a fresh scan loads.
+const hasAxe = () => Array.isArray(DATA?.axe_auctions);
+const weapon = () => hasAxe() && ui.weapon==="axe" ? "axe" : "sword";
+const weaponOf = a => a?.weapon==="axe" ? "axe" : a?.weapon==="sword" ? "sword" : weapon();
+const skillName = (w=weapon()) => w==="axe" ? "Axe" : "Sword";
+const skillOf = a => a[weaponOf(a)];
+const skillMin = (w=weapon()) => num(DATA?.criteria?.["min_"+w]) ?? (w==="axe"?123:120);
+const weaponMarket = () => weapon()==="axe" ? DATA.axe_market : DATA.market;
+const baseRows = (w=weapon()) => ((w==="axe"?DATA?.axe_auctions:DATA?.auctions)||[])
+  .filter(a=>Date.parse(a.end_utc)>Date.now());
+const allWeapons = () => [...new Map([...baseRows(weapon()==="axe"?"sword":"axe"),...baseRows()].map(a=>[a.id,a])).values()];
+function weaponBar(){
+  if(!hasAxe()) return '<p class="hint">Skan obejmuje tylko Sword. Axe pojawi się po pobraniu nowych danych.</p>';
+  const glyphs={
+    axe:'<path d="m4 20 12-16m-4 4 5 4 4-2a11 11 0 0 1-7 9l-1-5-4-3M5 18l2 2"/>',
+    sword:'<path d="m8 13 9-10 4-1-1 5-10 9M4 11l9 9m-6-4-4 4 1 1 5-4"/>'
+  };
+  return `<div class="weaponBar" role="group" aria-label="Skill rycerza">${["axe","sword"].map(w=>
+    `<button type="button" data-weapon="${w}" aria-pressed="${weapon()===w}">
+    <svg viewBox="0 0 24 24" aria-hidden="true">${glyphs[w]}</svg>
+    <span>${skillName(w)} ${skillMin(w)}+</span><b>${baseRows(w).length}</b></button>`).join("")}</div>`;
+}
 const budget = () => num(ui.filters.budget);
 const total = a => a.total_tc ?? null;
 
@@ -118,7 +148,10 @@ const toView = row => {
   return ui.wait && canWait(a) ? {...a, ...a.waiting, deferred:true, original:a} : a;
 };
 const live = () => baseRows().map(toView);
-const find = id => live().find(a => a.id === id);
+const find = id => {
+  const row=baseRows().find(a=>a.id===id) || baseRows(weapon()==="axe"?"sword":"axe").find(a=>a.id===id);
+  return row && toView(row);
+};
 const kind = a => a.deferred ? "Po odczekaniu" : ({
   home:"Na miejscu", regular:"Zwykły", express:"Express", unknown:"Brak terminu", blocked:"Brak transferu"
 })[a.transfer_kind] || "Brak terminu";
@@ -134,12 +167,12 @@ function matches(a, beforeGroup=false) {
   const fees = a.transfer_kind === "unknown" ? DATA.costs.express_transfer : a.extra_cost;
   return (limit === null || (fees != null && a.bid != null && a.bid + fees <= limit))
     && atLeast(a.level, f.levelMin) && (num(f.levelMax) === null || a.level <= +f.levelMax)
-    && atLeast(a.sword, f.sword) && atLeast(a.charm, f.charm) && atLeast(a.boss, f.boss)
+    && atLeast(skillOf(a), f[weapon()]) && atLeast(a.charm, f.charm) && atLeast(a.boss, f.boss)
     && (!f.transfer || a.transfer === "TAK") && (beforeGroup || ((!f.below || group(a)==="worth") && (!f.ending || soon(a)) && (!f.express || canWait(a))))
     && (!f.regular || (a.transfer==="TAK" && ["regular","home"].includes(a.transfer_kind)))
     && (!f.unknown || a.transfer_kind==="unknown")
     && (!f.preferred || a.level >= 800)
-    && (!f.sword124 || a.sword >= 124)
+    && (!f[weapon()+"124"] || skillOf(a) >= 124)
     && (!f.charms10 || a.charm >= 10000)
     && (!f.quests || ["Primal Ordeal","Soul War"].some(q => questState(a,q)==="Brak na liście"))
     && (!f.name || (a.name+" "+a.world).toLowerCase().includes(f.name.trim().toLowerCase()));
@@ -228,7 +261,7 @@ const SORTS = {
   bid: ["Cena aukcji", (a, b) => (a.bid ?? 1e12) - (b.bid ?? 1e12)],
   boss: ["Boss points", (a, b) => (b.boss ?? -1) - (a.boss ?? -1)],
   charm: ["Charm points", (a, b) => (b.charm ?? -1) - (a.charm ?? -1)],
-  sword: ["Sword", (a, b) => (b.sword ?? 0) - (a.sword ?? 0)],
+  sword: ["Skill", (a, b) => (skillOf(b) ?? 0) - (skillOf(a) ?? 0)],
 };
 
 /* ---------- klocki ---------- */
@@ -292,7 +325,7 @@ const soon = a => Date.parse(a.end_utc) - Date.now() <= 86400000;
 const endsIn = a => `<time datetime="${esc(a.end_utc)}" data-ends="${esc(a.end_utc)}" class="${soon(a)?"warn":""}">${left(a.end_utc)}</time>`;
 const cheaper = a => offerCap(a) != null && a.max_bid != null && offerCap(a) < Math.min(a.max_bid, a.market_bid ?? Infinity);
 const stat = (title, value) => `<span>${title} <b>${value == null ? "–" : tc(value)}</b></span>`;
-const mainStats = a => `<div class="stats">${stat("Sword",a.sword)}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
+const mainStats = a => `<div class="stats">${stat(skillName(weaponOf(a)),skillOf(a))}${stat("Charm",a.charm)}${stat("Boss",a.boss)}${stat("Greater",a.greater_gems)}${stat("Mastery",a.mastery)}</div>`;
 const priceType = a => a.bid_type === "Current Bid" ? "Bid" : "Minimum";
 const noBids = a => a.bid_type === "Minimum Bid" ? "bez ofert" : "";
 // Próg sprawdzony na archiwum: wycena ponad 15% nad podobnymi częściej bywała mocno zawyżona.
@@ -372,7 +405,7 @@ function decision(a) {
 }
 // Za ile aukcja pewnie pójdzie (świat postaci), niezależnie od tego, ile warto Ci dać.
 // Na archiwum: knighty 680-800 ze swordem 125+ szły od czerwca drożej niż szacunek modelu.
-const highSword = a => a.sword >= 125 && a.level <= 800;
+const highSword = a => weaponOf(a)==="sword" && a.sword >= 125 && a.level <= 800;
 function forecast(a) {
   if (a.value == null) return "";
   const passed = a.bid != null && a.bid > a.value;
@@ -473,7 +506,7 @@ function miniQuotes(a,extended=false) {
 function quoteRows(rows) {
   return `<div class="qList">${rows.map(a=>`<article class="card qEntry" data-aid="${Number(a.id)}">
     <div class="qPerson"><div><a class="name" href="#a/${Number(a.id)}">${esc(a.name)}</a>
-      <small>${Number(a.level)} lvl · Sword ${tc(a.sword)} · ${esc(a.world)}</small></div>
+      <small>${Number(a.level)} lvl · ${skillName(weaponOf(a))} ${tc(skillOf(a))} · ${esc(a.world)}</small></div>
       <div class="qBid"><small>${priceType(a)}</small><b>${coins(a.bid)}</b></div></div>
     ${miniQuotes(a,true)}
     <div class="qTail"><small>Koniec za ${endsIn(a)}</small>${starButton(a.id)}</div></article>`).join("")}</div>`;
@@ -535,7 +568,7 @@ function parsePortalTC(text) {
 /* Decode only visible, labelled prices. Never retain the clipboard text. */
 function exevoListPage(page) {
   const c=DATA.criteria;
-  return `https://www.exevopan.com/?vocation=1&skillKey=sword&minLevel=${Number(c.level_from)}&minSkill=${Number(c.min_sword)}&maxLevel=${Number(c.level_to)}&currentPage=${page}`;
+  return `https://www.exevopan.com/?vocation=1&skillKey=${weapon()}&minLevel=${Number(c.level_from)}&minSkill=${Number(skillMin())}&maxLevel=${Number(c.level_to)}&currentPage=${page}`;
 }
 /* This function runs only as a user-invoked browser bookmark on Exevo Pan.
    It reads rendered cards and uses the ordinary Next page button. */
@@ -583,7 +616,7 @@ async function captureExevo(target) {
         if(tc) return {tc,state:"price"};
         if(/exclusive for|Exevo Pro|wyłącznie|tylko dla/i.test(tail)){isLocked=true;break;}
         // No other card fields are allowed here; do not walk into skills/bids.
-        if(/\b(?:bid|sword|invested|magic|level|charm|boss)\b/i.test(tail)) break;
+        if(/\b(?:bid|sword|axe|invested|magic|level|charm|boss)\b/i.test(tail)) break;
       }
     }
     return {tc:null,state:isLocked?"locked":foundLabel?"unread":"missing"};
@@ -839,7 +872,12 @@ function finishExevo(){
   if(!pendingExevo || !DATA) return false;
   const p=pendingExevo;
   pendingExevo=null;
-  const {next,matched,saved}=syncEntries(p,baseRows(),imported);
+  const {next,matched,saved}=syncEntries(p,allWeapons(),imported);
+  // Safari and the Home Screen can open this callback with different local filters.
+  if(hasAxe() && matched && !baseRows().some(a=>p.values.has(a.id))){
+    ui.weapon=weapon()==="axe"?"sword":"axe";
+    save_("weapon",ui.weapon);
+  }
   const missing=Math.max(0,p.seen-p.values.size);
   const reasonStop={first:"Nie udało się wrócić na pierwszą stronę.",repeat:"Lista powtórzyła tę samą stronę.",limit:"Osiągnięto limit importu.",missing:"Nie znaleziono strzałki następnej strony.",disabled:"Strzałka była nieaktywna przed końcem listy.",timeout:"Następna strona nie załadowała się w 30 sekund."}[p.stop]||"";
   const report=`Strony: ${p.pages} · aukcje: ${p.seen} · odczytane ceny: ${p.values.size} · dopasowane: ${matched}.${missing?" Brakujące ceny: "+missing+(p.locked?" (PRO zablokowane: "+p.locked+")":"")+".":""}`+(reasonStop?" "+reasonStop:"");
@@ -914,7 +952,7 @@ function exevoMatches(text,rows) {
 view.addEventListener("input",e=>{
   const form=e.target.form;
   if(!form?.dataset.bulk) return;
-  const matches=exevoMatches(e.target.value,live());
+  const matches=exevoMatches(e.target.value,allWeapons());
   $('button',form).disabled=!matches.length;
   $('[role="status"]',form).innerHTML=matches.length?
     matches.map(({a,amount})=>`<div class="row between"><span>${esc(a.name)} · ${Number(a.level)}</span><b>${coins(amount)}</b></div>`).join(""):
@@ -933,7 +971,7 @@ view.addEventListener("submit",e=>{
   const form=e.target;
   if(form.dataset.bulk) {
     e.preventDefault();
-    const matches=exevoMatches($('textarea',form).value,live());
+    const matches=exevoMatches($('textarea',form).value,allWeapons());
     if(!matches.length) return;
     const next={...imported};
     for(const {a,amount} of matches)
@@ -990,7 +1028,7 @@ function compact(a) {
   return `<article class="compact tone-${verdict(a)[0]}" data-aid="${Number(a.id)}">
     <a class="shortRow" href="#a/${Number(a.id)}">
       <span class="person"><strong>${esc(a.name)}</strong><small>${Number(a.level)} lvl · ${esc(a.world)} · ${priceStamp(a).toLowerCase()}</small></span>
-      <span class="shortStats">${skill("Sword",a.sword)}${skill("Charm",a.charm)}${skill("Boss",a.boss)}</span>
+      <span class="shortStats">${skill(skillName(weaponOf(a)),skillOf(a))}${skill("Charm",a.charm)}${skill("Boss",a.boss)}</span>
       <span class="shortCost"><small>${priceType(a)}</small><strong>${coins(a.bid)}</strong></span>
       <span class="shortLimit"><small>Okazja do</small><strong>${coins(bidLimit(a))}</strong></span>
       <span class="shortTime"><small>Koniec za</small>${endsIn(a)}</span>
@@ -1002,11 +1040,11 @@ function compact(a) {
 const empty = text => `<div class="card empty">${text}</div>`;
 
 function filterForm() {
-  const f = ui.filters, field = (key, label, value) => `<label>${label}<input type="number" inputmode="numeric" min="0" data-filter="${key}" value="${esc(value ?? "")}" placeholder="dowolnie"></label>`;
+  const f = ui.filters, field = (key, label, value) => `<label>${label}<input type="number" inputmode="numeric" min="${key===weapon()?skillMin():0}" data-filter="${key}" value="${esc(value ?? "")}" placeholder="${key===weapon()?skillMin()+"+":"dowolnie"}"></label>`;
   const check = (key,label) => `<label class="check"><input type="checkbox" data-filter="${key}" ${f[key] ? "checked" : ""}>${label}</label>`;
   return `<div class="form"><label>Postać lub świat<input type="search" data-filter="name" placeholder="Szukaj" value="${esc(f.name||"")}"></label>
     ${field("budget", "Budżet z transferem (TC)", budget())}${field("levelMin", "Level od", f.levelMin)}
-    ${field("levelMax", "Level do", f.levelMax)}${field("sword", "Sword min.", f.sword)}${field("charm", "Charm min.", f.charm)}
+    ${field("levelMax", "Level do", f.levelMax)}${field(weapon(), skillName()+" min.", f[weapon()])}${field("charm", "Charm min.", f.charm)}
     ${field("boss", "Boss points min.", f.boss)}
     ${check("transfer","Znany koszt i zgodne światy")}${check("unknown","Tylko bez terminu transferu")}
     ${check("quests","Brak Soul War lub Primal na liście ukończonych")}</div>
@@ -1049,13 +1087,13 @@ function movements(rows,hours,now=Date.now()){
   return events.sort((x,y)=>y.time-x.time || x.a.name.localeCompare(y.a.name,"pl"));
 }
 // Personal criteria are soft preferences. They do not train the model or alter a price.
-const EK_DEFAULT={min:800,max:900,sword:123,charm:10000,boss:0};
-const radar={tab:"top", profile:load_("ek",EK_DEFAULT), all:false, only:false};
+const EK_DEFAULT={min:800,max:900,sword:123,axe:123,charm:10000,boss:0};
+const radar={tab:"top", profile:{...EK_DEFAULT,...load_("ek",{})}, all:false, only:false};
 const homeRadar=()=>load_("homeRadar",false)===true;
 function fit(a,profile=radar.profile){
   const checks=[
     ["Level",a.level,a.level>=profile.min && a.level<=profile.max],
-    ["Sword",a.sword,a.sword>=profile.sword],
+    [skillName(weaponOf(a)),skillOf(a),skillOf(a)>=profile[weaponOf(a)]],
     ["Charm",a.charm,a.charm>=profile.charm],
     ["Boss",a.boss,profile.boss>0?a.boss>=profile.boss:null]
   ];
@@ -1064,17 +1102,17 @@ function fit(a,profile=radar.profile){
 }
 function fitOrder(a,b){
   return fit(b).passed-fit(a).passed || (b.boss??-1)-(a.boss??-1) ||
-    (b.sword??-1)-(a.sword??-1) || (b.charm??-1)-(a.charm??-1) || SORTS.end[1](a,b);
+    (skillOf(b)??-1)-(skillOf(a)??-1) || (b.charm??-1)-(a.charm??-1) || SORTS.end[1](a,b);
 }
 function profileForm(){
   const p=radar.profile;
   const field=(k,title,max,min=0)=>`<label>${title}<input type="number" inputmode="numeric" name="${k}" min="${min}" max="${max}" required value="${Number(p[k])}"></label>`;
   return `<form id="ekPrefs">
     <div class="form">${field("min","Level od",5000,1)}${field("max","Level do",5000,1)}
-    ${field("sword","Sword od",200)}${field("charm","Charm od",1000000)}${field("boss","Boss od (0 = dowolnie)",1000000)}
+    ${field(weapon(),skillName()+" od",200,skillMin())}${field("charm","Charm od",1000000)}${field("boss","Boss od (0 = dowolnie)",1000000)}
     <label>Budżet z transferem (TC)<input type="number" name="budget" inputmode="numeric" min="1" max="9999999" placeholder="Bez limitu" value="${budget()??""}"></label></div>
     <p class="hint">Mój EK pokazuje liczbę spełnionych kryteriów. Przy remisie wyżej jest postać z większą liczbą boss points. Budżet i tryb transferu są wspólne z rankingiem.</p>
-    <p class="hint">Skaner obejmuje lvl ${tc(DATA.criteria.level_from)}–${tc(DATA.criteria.level_to)}, sword ${tc(DATA.criteria.min_sword)}+.</p>
+    <p class="hint">Skaner obejmuje lvl ${tc(DATA.criteria.level_from)}–${tc(DATA.criteria.level_to)}, ${skillName()} ${tc(skillMin())}+.</p>
     <p data-pref-error class="bad small" role="alert"></p>
     <div class="row wrap"><button type="submit" class="primary">Zapisz profil</button><button type="button" data-ek-reset>Przywróć kryteria</button></div></form>`;
 }
@@ -1140,7 +1178,7 @@ function radarView(){
     <div class="metrics four" aria-label="Widok radaru">${Object.entries(labels).map(([k,v])=>link(v,k)).join("")}</div>
     ${rankingViews()}</section>
     <section class="radar">
-    <details class="card fold radarPrefs"><summary><div>Mój EK <small>${p.min}–${p.max} lvl · sw ${p.sword}+ · ${tc(p.charm)} CP${p.boss?" · "+tc(p.boss)+" BP":""}</small></div><span>${budget()==null?"Bez limitu":coins(budget())}</span></summary>
+    <details class="card fold radarPrefs"><summary><div>Mój EK <small>${p.min}–${p.max} lvl · ${skillName()} ${p[weapon()]}+ · ${tc(p.charm)} CP${p.boss?" · "+tc(p.boss)+" BP":""}</small></div><span>${budget()==null?"Bez limitu":coins(budget())}</span></summary>
       ${profileForm()}${priceMode()}
       <label class="check"><input type="checkbox" data-home-radar ${homeRadar()?"checked":""}>Otwieraj Radar na start</label>
     </details>
@@ -1216,9 +1254,9 @@ function ranking() {
   const slice=Object.keys(slices).find(k=>k!=="all" && ui.filters[k]) || "all";
   const shown=filtered.filter(slices[slice]).sort((SORTS[ui.sort] || SORTS.score)[1]);
   shown.sort((a,b)=>(a.transfer==="NIE")-(b.transfer==="NIE"));
-  const options=Object.entries(SORTS).map(([k,[label]])=>`<option value="${k}" ${k===ui.sort?"selected":""}>${label}</option>`).join("");
+  const options=Object.entries(SORTS).map(([k,[label]])=>`<option value="${k}" ${k===ui.sort?"selected":""}>${k==="sword"?skillName():label}</option>`).join("");
   const toggle=(id,label)=>`<button data-quick="${id}" aria-pressed="${!!ui.filters[id]}">${label}</button>`;
-  const n=Object.entries(ui.filters).filter(([k,v])=>!(k in slices) && k!=="budget" && v!=="" && v!==false && v!=null).length;
+  const n=Object.entries(ui.filters).filter(([k,v])=>!(k in slices) && !k.startsWith(weapon()==="axe"?"sword":"axe") && k!=="budget" && v!=="" && v!==false && v!=null).length;
   const kpi=(id,label)=>`<button class="metric" data-slice="${id}" aria-pressed="${id===slice}"><span>${label}</span><b>${filtered.filter(slices[id]).length}${id==="all"&&filtered.length!==all.length?`<small> / ${all.length}</small>`:""}</b></button>`;
   const grid=rows=>prices?quoteRows(rows):`<div class="${ui.compact?"shortList":"grid"}">${rows.map(ui.compact?compact:card).join("")}</div>`;
   const split=!prices && ui.sort==="score";
@@ -1236,7 +1274,7 @@ function ranking() {
     ${rankingViews()}
     <details class="card" ${load_("open",false)?"open":""} id="filters"><summary>Filtry i sortowanie${n?" ("+n+")":""}<span>${budget()===null?"Bez limitu TC":coins(budget())}</span></summary>
       <label class="sortField">Kolejność<select aria-label="Sortowanie" data-sort>${options}</select></label>
-      <div class="quick">${toggle("preferred","800+ lvl")}${toggle("sword124","Sword 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW / Primal poza listą")}${toggle("regular","Bez Expressu")}</div>
+      <div class="quick">${toggle("preferred","800+ lvl")}${toggle(weapon()+"124",skillName()+" 124+")}${toggle("charms10","10k+ charm")}${toggle("quests","SW / Primal poza listą")}${toggle("regular","Bez Expressu")}</div>
       ${presetPanel("ek")}
       ${prices?"":priceMode()}
       ${filterForm()}
@@ -1250,11 +1288,11 @@ function ranking() {
     <details class="card info fold"><summary>Jak czytać ten panel?</summary>
       <p>Filtr <b>Okazje</b> pokazuje wyłącznie aukcje z dodatnim zapasem, aktualnym odczytem i co najmniej średnim oparciem w danych, bez ostrzeżenia o zawyżonej wycenie.</p>
       <p><b>Okazja do</b> to dolna granica naszej wyceny po odjęciu zapasu bezpieczeństwa i transferu. Liczymy ją od niższej z dwóch wartości: na świecie docelowym i na obecnym świecie postaci. Ograniczamy ją też do kwoty rynkowej i budżetu po transferze.</p>
-      <p><b>Rynkowo do</b> to typowa cena po odjęciu transferu: niższa z dwóch kwot, szacunku modelu i mediany podobnych sprzedaży (level, sword, charm) z ostatnich 45, 90 lub 180 dni archiwum. Same podobne sprzedaże z różnych światów częściej prowadziły do przepłacenia. Budżet ogranicza tylko Twój limit. Kwota rynkowa pozostaje niezależna.</p>
+      <p><b>Rynkowo do</b> to typowa cena po odjęciu transferu: niższa z dwóch kwot, szacunku modelu i mediany podobnych sprzedaży (level, ${skillName()}, charm) z ostatnich 45, 90 lub 180 dni archiwum. Same podobne sprzedaże z różnych światów częściej prowadziły do przepłacenia. Budżet ogranicza tylko Twój limit. Kwota rynkowa pozostaje niezależna.</p>
       <p>W ostatniej godzinie wymagamy ceny sprzed maksymalnie 30 min, do 6 godzin przed końcem do 90 min, wcześniej do 4 godzin. Po 90 min bez skanu zatrzymujemy oznaczanie okazji. Zapas pokazuje różnicę między limitem bidu a widoczną ceną.</p>
       <p>Na pasku zielone pole to okazja, żółte cena rynkowa, a kropka to cena teraz. „Niepewny” zapas oznacza, że nasza wycena jest ponad 15% wyższa od cen podobnych sprzedanych postaci. <a href="#market">Sprawdzian wyceny jest w zakładce Rynek</a>.</p>
       <p>Do kosztu wliczam transfer po zakończeniu aukcji. „Mogę poczekać” liczy zwykły transfer po odblokowaniu. „Bez Expressu” pokazuje postacie, które można przenieść po zakupie bez dopłaty, oraz te na miejscu.</p>
-      <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · sword ${Number(DATA.criteria.min_sword)}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
+      <p>EK ${Number(DATA.criteria.level_from)}–${Number(DATA.criteria.level_to)} · ${skillName()} ${tc(skillMin())}+. Potwierdzony koszt i zgodne światy dla ${known} z ${all.length} aukcji. Wycena dla ${all.filter(a=>a.value!=null).length}.</p>
       <p>Bidy · <a href="https://exivatrade.com/" rel="noopener" target="_blank">Exiva Trade</a> · Opisy · <a href="https://tibia-wiki.com/en/CharacterBazaar" rel="noopener" target="_blank">Tibia-Wiki</a> · Światy · TibiaData</p>
     </details>`;
 }
@@ -1293,20 +1331,20 @@ function money(a) {
     + `<p class="small dim" style="margin-top:8px">${esc(a.reason)}</p>`;
 }
 
-function salesTable(sales) {
+function salesTable(sales, w=weapon()) {
   if (!sales?.length) return `<p class="dim">Brak.</p>`;
-  return `<div class="scroll"><table><tr><th>Postać</th><th>Cena TC</th><th>Lvl</th><th>Sword</th><th>Charm</th><th>Boss</th><th>Greater</th><th>Świat</th><th>Data</th></tr>
-    ${sales.map(s => `<tr><td class="who">${esc(s.name)}</td><td><b>${tc(s.price)}</b></td><td>${Number(s.level)}</td><td>${esc(s.sword)}</td><td>${tc(s.charm)}</td><td>${tc(s.boss)}</td><td>${tc(s.greater_gems)}</td><td>${esc(s.world||"–")}</td><td>${day(s.end)}</td></tr>`).join("")}</table></div>`;
+  return `<div class="scroll"><table><tr><th>Postać</th><th>Cena TC</th><th>Lvl</th><th>${skillName(w)}</th><th>Charm</th><th>Boss</th><th>Greater</th><th>Świat</th><th>Data</th></tr>
+    ${sales.map(s => `<tr><td class="who">${esc(s.name)}</td><td><b>${tc(s.price)}</b></td><td>${Number(s.level)}</td><td>${tc(s[w])}</td><td>${tc(s.charm)}</td><td>${tc(s.boss)}</td><td>${tc(s.greater_gems)}</td><td>${esc(s.world||"–")}</td><td>${day(s.end)}</td></tr>`).join("")}</table></div>`;
 }
 
 function detail(id) {
-  const a = live().find(x => x.id === id);
+  const a = find(id);
   if (!a) return empty(`Tej aukcji nie ma wśród trwających. <a href="#ranking">Wróć do rankingu</a>`);
   const stat = (k, v) => `<div><small>${k}</small><b>${v}</b></div>`;
   const weights = DATA.score_weights, sum = Object.values(weights).filter(v => typeof v === "number").reduce((x, y) => x + y, 0);
   const score = Object.entries(PARTS).filter(([key]) => key in weights).map(([key, label]) => {
-    const got = a.parts[key], max = 100 * weights[key] / sum;
-    return `<div class="wf"><span>${label}</span><div class="track"><div class="bar" style="left:0;width:${got === undefined ? 0 : 100 * got / max}%;background:var(--blue)"></div></div>
+    const got = a.parts[key==="sword"?weaponOf(a):key], max = 100 * weights[key] / sum;
+    return `<div class="wf"><span>${key==="sword"?skillName(weaponOf(a)):label}</span><div class="track"><div class="bar" style="left:0;width:${got === undefined ? 0 : 100 * got / max}%;background:var(--blue)"></div></div>
       <span class="v">${got === undefined ? "brak" : `${got} / ${Math.round(max)}`}</span></div>`;
   }).join("");
   const list = (title, items) => items?.length ? `<p style="margin-top:8px"><span class="dim">${title}:</span> ${items.map(esc).join(", ")}</p>` : "";
@@ -1335,19 +1373,19 @@ function detail(id) {
     ${fold("Z czego składa się wycena", structure(a))}
     ${fold("Ocena " + Math.round(a.score) + " na 100", score + `<p class="hint">Pokrycie danych w punktacji · ${tc(a.data_pct)}%. Wycena jest orientacyjna.</p>`)}
     ${fold("Postać w szczegółach", `<div class="nums">
-      ${stat("Sword", esc(a.sword ?? "?"))}${stat("Magic / shielding", `${esc(a.magic ?? "?")} / ${esc(a.shielding ?? "?")}`)}
+      ${stat(skillName(weaponOf(a)), tc(skillOf(a)))}${stat("Magic / shielding", `${esc(a.magic ?? "?")} / ${esc(a.shielding ?? "?")}`)}
       ${stat("Charm points", tc(a.charm))}${stat("Boss points", tc(a.boss))}
       ${stat("Gemy (greater)", `${esc(a.gems ?? "?")} (${esc(a.greater_gems ?? "?")})`)}${stat("Mastery / proficiencies", `${esc(a.mastery ?? "?")} / ${esc(a.proficiencies ?? "?")}`)}
       ${stat("Ukończone quest lines", esc(a.quests ?? "?"))}${stat("Outfity / mounty", `${esc(a.outfits ?? "?")} / ${esc(a.mounts ?? "?")}`)}
       ${stat("Soul War", questState(a,"Soul War"))}${stat("Primal Ordeal", questState(a,"Primal Ordeal"))}
       ${stat("Rzeczy ze store", a.store == null ? "?" : tc(a.store))}</div>
-      ${a.free_quests === 2 ? `<p class="hint">Knighty 700+ ze swordem 120+, bez obu wpisów na liście ukończonych questów, sprzedawały się średnio ok. 6% drożej, niż wynikało z pozostałych cech (przedział 1–11%). Tej premii nie doliczam do wyceny ani limitu.</p>` : ""}
+      ${a.free_quests === 2 && weaponOf(a)==="sword" ? `<p class="hint">Knighty 700+ ze swordem 120+, bez obu wpisów na liście ukończonych questów, sprzedawały się średnio ok. 6% drożej, niż wynikało z pozostałych cech (przedział 1–11%). Tej premii nie doliczam do wyceny ani limitu.</p>` : ""}
       ${list("Brak na liście ukończonych", a.missing_quests)}${list("Brak informacji o questach", a.unknown_quests)}
       ${a.braki ? `<p class="small warn">Nie odczytano: ${esc(a.braki)}</p>` : ""}`)}
     ${characterData(a)}
     <div class="card"><h3>Historia bidów</h3><div class="chart" data-chart="bids" data-id="${Number(a.id)}"></div>${historyTable(a.bid_history)}</div>
-    ${fold("Podobne sprzedane postacie", salesTable(a.comps))}
-    ${a.previous_sales.length ? fold("Wcześniejsze sprzedaże tej nazwy", salesTable(a.previous_sales)) : ""}`;
+    ${fold("Podobne sprzedane postacie", salesTable(a.comps,weaponOf(a)))}
+    ${a.previous_sales.length ? fold("Wcześniejsze sprzedaże tej nazwy", salesTable(a.previous_sales,weaponOf(a))) : ""}`;
 }
 
 function historyTable(history) {
@@ -1368,7 +1406,7 @@ const COMPARE = [
   ["Limit z wyceny", a=>a.max_bid,null], ["Różnica %", a => a.gap_pct, "max", v => `${Math.round(v)}%`],
   ["Transfer TC", a => a.extra_cost, "min"], ["Razem TC", a => total(a), "min"],
   ["Rodzaj", a => kind(a), null, esc], ["Zwykły od", a => a.transfer_kind==="home" ? "Na miejscu" : a.regular_at ? plTime(a.regular_at,true) : a.transfer_kind==="regular" ? "Od razu" : null, null, esc],
-  ["Limit z budżetu", a => offerCap(a), null], ["Level", a => a.level, "max"], ["Sword", a => a.sword, "max"],
+  ["Limit z budżetu", a => offerCap(a), null], ["Level", a => a.level, "max"], ["Axe", a => a.axe, "max"], ["Sword", a => a.sword, "max"],
   ["Magic", a => a.magic, "max"], ["Charm", a => a.charm, "max"], ["Boss points", a => a.boss, "max"],
   ["Duże gemy", a => a.greater_gems, "max"], ["Gemy", a => a.gems, "max"], ["Mastery", a => a.mastery, "max"],
   ["Soul War",a=>questState(a,"Soul War"),null,esc], ["Primal",a=>questState(a,"Primal Ordeal"),null,esc], ["Quest lines", a => a.quests, null], ["Outfity", a => a.outfits, "max"], ["Mounty", a => a.mounts, "max"],
@@ -1380,7 +1418,7 @@ function compare() {
   const chosen = ui.compare.map(find).filter(Boolean);
   const rest = live().filter(a => !ui.compare.includes(a.id)).sort(SORTS.score[1]);
   const picker = chosen.length < 3 && rest.length ? `<select data-add style="margin-bottom:12px"><option value="">+ dodaj postać do porównania (maks. 3)</option>
-    ${rest.map(a => `<option value="${Number(a.id)}">${esc(a.name)} · ${Number(a.level)} · sword ${esc(a.sword)} · ${tc(a.bid)} TC</option>`).join("")}</select>` : "";
+    ${rest.map(a => `<option value="${Number(a.id)}">${esc(a.name)} · ${Number(a.level)} · ${skillName(weaponOf(a))} ${tc(skillOf(a))} · ${tc(a.bid)} TC</option>`).join("")}</select>` : "";
   if (!chosen.length) return `<h2>Porównywarka</h2>${picker}${empty("Wybierz postacie z listy albo przyciskiem „+ porównaj” w rankingu.")}`;
   const rows = COMPARE.map(([label, get, better, format = tc]) => {
     const values = chosen.map(get), known = values.filter(v => typeof v === "number");
@@ -1397,9 +1435,9 @@ function closedTable(items) {
     : c.status==="cancelled" ? "Anulowana" : c.sold ? '<span class="good">Sprzedana</span>' : "Niesprzedana";
   const amount = c => c.status==="pending" || c.status==="cancelled" || c.bid==null
     ? "–" : `<b>${tc(c.bid)}</b>${c.sold ? "" : " (minimum)"}`;
-  return `<div class="scroll"><table><tr><th>Postać</th><th>TC</th><th>Wynik</th><th>Lvl</th><th>Sword</th><th>Koniec</th></tr>
+  return `<div class="scroll"><table><tr><th>Postać</th><th>TC</th><th>Wynik</th><th>Lvl</th><th>Skill</th><th>Koniec</th></tr>
     ${items.map(c => `<tr><td class="who"><a href="${auctionUrl(c.id)}" target="_blank" rel="noopener">${esc(c.name)}</a></td><td>${amount(c)}</td>
-    <td>${result(c)}</td><td>${Number(c.level)}</td><td>${esc(c.sword ?? "?")}</td><td>${day(c.end)}</td></tr>`).join("")}</table></div>`;
+    <td>${result(c)}</td><td>${Number(c.level)}</td><td>${skillName(c.weapon||"sword")} ${tc(c[c.weapon||"sword"])}</td><td>${day(c.end)}</td></tr>`).join("")}</table></div>`;
 }
 
 function watchList() {
@@ -1443,25 +1481,25 @@ function tile(label,value,title=""){
   return `<div><span>${label}</span><b>${value}</b>${title?`<small>${title}</small>`:""}</div>`;
 }
 function comparisonTest(){
-  const t=DATA.market?.comparison_test;
+  const t=weaponMarket()?.comparison_test;
   if(!t?.n || !t.baseline || !t.weighted) return "";
   const line=(name,v)=>`<tr><td>${name}</td><td>${pct(v.error)}</td><td>${pct(v.over)}</td></tr>`;
   return `<details class="card fold"><summary>Test doboru podobnych postaci</summary>
-    <p class="hint">Porównanie na tych samych ${tc(t.n)} z ${tc(t.eligible)} sprzedaży EK 700–1500 ze swordem 120+ z ostatnich 90 dni archiwum. Dla każdej użyto wyłącznie wcześniejszych dni.</p>
+    <p class="hint">Porównanie na tych samych ${tc(t.n)} z ${tc(t.eligible)} sprzedaży EK 700–1500 · ${skillName()} 120+ z ostatnich 90 dni archiwum. Dla każdej użyto wyłącznie wcześniejszych dni.</p>
     <div class="scroll"><table><tr><th>Mediana</th><th>Błąd typowy</th><th>Zawyżone &gt;15%</th></tr>
       ${line("Obecna",t.baseline)}${line("Ważona",t.weighted)}</table></div>
     <p class="hint">Wariant ważony uwzględnia też świat, boss points, greater gemy i datę. Pomija tę samą nazwę i powtórki. To test mediany sprzedaży, niezależny od prognozy modelu i limitów.</p></details>`;
 }
 function accuracyCard(){
-  const all=DATA.accuracy||[];
+  const all=(DATA.accuracy||[]).filter(i=>(i.weapon||"sword")===weapon());
   const items=all.filter(i=>(evaluation.period==="all"||Date.parse(i.end)>=Date.now()-Number(evaluation.period)*86400000)
-    && (evaluation.segment==="all" || (evaluation.segment==="ek"?i.level>=800&&i.level<=900&&i.sword>=123:i.confidence===evaluation.segment)));
+    && (evaluation.segment==="all" || (evaluation.segment==="ek"?i.level>=800&&i.level<=900&&i[weapon()]>=123:i.confidence===evaluation.segment)));
   const s=accuracyStats(items);
   const head='<section class="card accuracy"><h2>Sprawdzian naszej wyceny</h2>';
   if(!all.length) return head+'<p class="dim">Czekam na pierwsze wyniki. Porównuję ostatnią prognozę sprzed końca aukcji z potwierdzoną sprzedażą.</p></section>';
   const choose=(key,label,values)=>`<label>${label}<select data-evaluation="${key}">${Object.entries(values).map(([v,n])=>`<option value="${v}" ${evaluation[key]===v?"selected":""}>${n}</option>`).join("")}</select></label>`;
   const filters=`<div class="accuracyFilters">${choose("period","Koniec aukcji",{all:"Cała historia",7:"7 dni",30:"30 dni",90:"90 dni"})}
-    ${choose("segment","Grupa",{all:"Wszystkie EK",ek:"800–900 · sword 123+",mocna:"Mocne dane",średnia:"Średnie dane",słaba:"Słabe dane"})}</div>`;
+    ${choose("segment","Grupa",{all:"Wszystkie EK",ek:"800–900 · "+skillName()+" 123+",mocna:"Mocne dane",średnia:"Średnie dane",słaba:"Słabe dane"})}</div>`;
   if(!items.length) return head+filters+'<p class="hint">Brak rozstrzygniętych aukcji w tej grupie.</p></section>';
   const note=s.sold<10?"Za mało wyników do oceny trendu. Statystyki są wstępne.":
     Math.abs(s.bias)<0.05?"Mediana odchylenia mieści się w 5%.":`Typowo wyceniamy o ${pct(Math.abs(s.bias))} ${s.bias>0?"za wysoko":"za nisko"}.`;
@@ -1469,7 +1507,7 @@ function accuracyCard(){
   const row=i=>{
     const d=i.price>0 && i.sold?i.value/i.price-1:null;
     return `<tr><td class="who"><a href="${auctionUrl(i.id)}" target="_blank" rel="noopener">${esc(i.name)}</a>
-      <small>${i.level?tc(i.level)+" lvl":""}${i.sword?" · sw "+tc(i.sword):""}${i.greater_gems==null?"":" · "+largeGems(Number(i.greater_gems))}</small></td>
+      <small>${i.level?tc(i.level)+" lvl":""}${i[weapon()]?" · "+skillName()+" "+tc(i[weapon()]):""}${i.greater_gems==null?"":" · "+largeGems(Number(i.greater_gems))}</small></td>
       <td>${tc(i.value)}</td><td><b>${tc(i.price)}</b>${i.sold?"":"<br><small>bez kupca</small>"}</td>
       <td>${d!==null?`<span class="${Math.abs(d)<=.2?"good":"bad"}">${d>0?"+":""}${pct(d)}</span>`:"–"}</td></tr>`;
   };
@@ -1490,33 +1528,33 @@ function archiveInfo(m){
 }
 
 function marketView() {
-  const m = DATA.market;
+  const m = weaponMarket();
   if (!m || !m.bands.length) return accuracyCard() + collectedLine() + empty("Brak danych rynkowych. Skaner nie zdołał pobrać archiwum sprzedaży.");
   const band = m.bands.find(b => b.label === ui.band) || m.bands.find(b => b.label.startsWith("800")) || m.bands[0];
   ui.band = band.label;
-  const key = ui.strong ? "sword123" : "all";
-  const mine = DATA.closed || [];
+  const key = ui.strong ? weapon()+"123" : "all";
+  const mine = (DATA.closed||[]).filter(i=>(i.weapon||"sword")===weapon());
   return `${archiveInfo(m)}${accuracyCard()}${comparisonTest()}${collectedLine()}<h2>Ceny historyczne</h2>
     <p class="small dim" style="margin-bottom:10px">Knighty od 300 lvl. Bieżący miesiąc może być niepełny.</p>
     <div class="chips">${m.bands.map(b => `<button class="${b.label === band.label ? "on" : ""}" data-band="${esc(b.label)}">lvl ${esc(b.label)}</button>`).join("")}
-      <button class="${ui.strong ? "on" : ""}" data-strong>sword 123+</button></div>
+      <button class="${ui.strong ? "on" : ""}" data-strong>${skillName()} 123+</button></div>
     <div class="card"><h3>Mediana miesięczna, TC</h3>
       <div class="legend"><span><i style="background:var(--blue)"></i>transakcje (pas: środkowe 50%)</span><span><i style="background:var(--orange)"></i>oferty niesprzedane</span></div>
       <div class="chart" data-chart="market"></div>
       <div class="scroll"><table><tr><th>Miesiąc</th><th>Sprz.</th><th>Mediana</th><th>Niesp.</th><th>Żądane</th></tr>
       ${[...band.series[key]].reverse().map(r => { const u = band.asking[key].find(x => x.month === r.month);
         return `<tr><td>${month(r.month)}</td><td>${tc(r.n)}</td><td><b>${tc(r.median)}</b></td><td>${u ? tc(u.n) : "–"}</td><td>${u ? tc(u.median) : "–"}</td></tr>`; }).join("")}</table></div></div>
-    <div class="card"><h3>Sword a cena, ostatnie 90 dni (transakcje)</h3>${bySword(band.by_sword)}</div>
-    <div class="card"><h3>Ostatnie sprzedaże, sword 123+</h3>${salesTable(band.recent)}</div>
+    <div class="card"><h3>${skillName()} a cena, ostatnie 90 dni (transakcje)</h3>${bySkill(band["by_"+weapon()])}</div>
+    <div class="card"><h3>Ostatnie sprzedaże, ${skillName()} 123+</h3>${salesTable(band.recent)}</div>
     ${band.exiva ? `<div class="card"><h3>Mediana grupy · Exiva Trade</h3><p>Mediana wszystkich EK ${esc(band.label)} bez względu na skille: <b>${tc(band.exiva.median)} TC</b> (${tc(band.exiva.n)} sprzedaży, ${esc(band.exiva.as_of)}).
       <a href="https://exivatrade.com/" target="_blank" rel="noopener">exivatrade.com</a>, CC BY 4.0.</p></div>` : ""}
     <div class="card"><h3>Zakończone aukcje widziane przez Twój skaner</h3>${mine.length ? closedTable(mine.slice(0, 50)) : `<p class="dim">Jeszcze żadna się nie zakończyła od uruchomienia skanera.</p>`}</div>`;
 }
 
-function bySword(rows) {
+function bySkill(rows) {
   if (!rows.length) return `<p class="dim">Za mało sprzedaży.</p>`;
   const max = Math.max(...rows.map(r => r.median));
-  return rows.map(r => `<div class="wf"><span>sword ${esc(r.label)} <span class="dim">(${tc(r.n)})</span></span>
+  return rows.map(r => `<div class="wf"><span>${skillName()} ${esc(r.label)} <span class="dim">(${tc(r.n)})</span></span>
     <div class="track"><div class="bar" style="left:0;width:${100 * r.median / max}%;background:var(--blue)"></div></div><span class="v">${tc(r.median)}</span></div>`).join("");
 }
 
@@ -1532,13 +1570,15 @@ function scannerSettings() {
   return {
     _opis: "Kryteria wyszukiwania i budżet. Najwygodniej zmieniać z dashboardu (zakładka Ustawienia).",
     target_world: String(c.target_world || "Celesta").trim(),
-    level_from: int(c.level_from, 700), level_to: int(c.level_to, 1500), min_sword: int(c.min_sword, 0),
+    level_from: int(c.level_from, 700), level_to: int(c.level_to, 1500), min_sword: int(c.min_sword, 120),
+    min_axe:int(c.min_axe,123), weapon:c.weapon==="sword"?"sword":"axe",
     budget_tc: null, watch_ids: [],
   };
 }
 
 function settingsProblem(s) {
   if (s.level_from < 8 || s.level_to < s.level_from) return "Sprawdź zakres leveli.";
+  if (s.min_axe < 0 || s.min_axe > 150) return "Axe powinien być między 0 a 150.";
   if (s.min_sword < 0 || s.min_sword > 150) return "Sword powinien być między 0 a 150.";
   if (s.budget_tc !== null && s.budget_tc <= 0) return "Budżet musi być dodatni albo pusty.";
   if (!/^[A-Za-z]+$/.test(s.target_world)) return "Nazwa świata to same litery.";
@@ -1551,14 +1591,14 @@ const validInt=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
 function readFilters(input){
   if(!plainObject(input)) throw Error("Niepoprawne filtry.");
   const clean={};
-  for(const key of ["budget","levelMin","levelMax","sword","charm","boss"]){
+  for(const key of ["budget","levelMin","levelMax","sword","axe","charm","boss"]){
     const value=input[key];
     if(value==null||value==="") continue;
     if(!["string","number"].includes(typeof value)||!validInt(Number(value),0,99999999))
       throw Error("Sprawdź kwoty i poziomy w filtrach.");
     clean[key]=Number(value);
   }
-  for(const key of ["transfer","unknown","regular","below","ending","express","preferred","sword124","charms10","quests"])
+  for(const key of ["transfer","unknown","regular","below","ending","express","preferred","sword124","axe124","charms10","quests"])
     if(input[key]===true) clean[key]=true;
   if(typeof input.name==="string"&&input.name) clean.name=input.name.slice(0,100);
   return clean;
@@ -1584,7 +1624,7 @@ function readPreset(p){
     throw Error("Nieprawidłowy profil wyszukiwania.");
   const common={label:p.label.trim(),kind:p.kind};
   if(p.kind==="flip") return {...common,values:readFlipPrefs(p.values)};
-  return {...common,values:readFilters(p.values),wait:p.wait===true,
+  return {...common,weapon:p.weapon==="axe"?"axe":"sword",values:readFilters(p.values),wait:p.wait===true,
     sort:typeof p.sort==="string"&&Object.hasOwn(SORTS,p.sort)?p.sort:"score"};
 }
 function presets(){
@@ -1611,8 +1651,8 @@ function handlePreset(button){
         localStorage.setItem("bh.flipPrefs",JSON.stringify(p.values));
         Flips.applyPrefs(p.values);
       }else{
-        saveLocalBatch({filters:p.values,sort:p.sort,wait:p.wait,open:false});
-        Object.assign(ui,{filters:{...p.values},sort:p.sort,wait:p.wait});
+        saveLocalBatch({weapon:p.weapon,filters:p.values,sort:p.sort,wait:p.wait,open:false});
+        Object.assign(ui,{weapon:p.weapon,filters:{...p.values},sort:p.sort,wait:p.wait});
         if(location.hash==="#settings") location.hash="ranking";
         render();
       }
@@ -1629,7 +1669,7 @@ function handlePreset(button){
       if(list.some(x=>x.kind===kind && x.label.toLowerCase()===label.toLowerCase())) throw Error("Ta nazwa jest już zajęta.");
       if(list.length>=24) throw Error("Możesz zachować do 24 profili.");
       const values=kind==="ek"?ui.filters:load_("flipPrefs",{});
-      list.push(readPreset({label,kind,values,wait:ui.wait,sort:ui.sort}));
+      list.push(readPreset({label,kind,values,weapon:weapon(),wait:ui.wait,sort:ui.sort}));
       message="Zapisano lokalnie.";
     }else return;
     localStorage.setItem("bh.presets",JSON.stringify(list));
@@ -1662,7 +1702,7 @@ function localCopy(){
     if(!/^\d+\.(exevo|exiva)$/.test(key)||!(Date.parse(q.end)>Date.now())) continue;
     quotes[key]={name:q.name,tc:q.tc,at:q.at,end:q.end,method:q.method==="sync"?"sync":"manual"};
   }
-  return {app:"Bazaar Hunter",version:1,at:new Date().toISOString(),filters:readFilters(ui.filters),
+  return {app:"Bazaar Hunter",version:1,weapon:ui.weapon,at:new Date().toISOString(),filters:readFilters(ui.filters),
     watch:[...watched()],compare:ui.compare,compact:ui.compact,wait:ui.wait,sort:ui.sort,ek:radar.profile,
     homeRadar:homeRadar(),presets:presets(),flipTrades:FlipLog.trades(),flipPrefs:readFlipPrefs(load_("flipPrefs",{})),quotes};
 }
@@ -1671,10 +1711,10 @@ function prepareCopy(data){
   const e=data?.ek;
   if(data?.app!=="Bazaar Hunter"||data.version!==1||!ids(data.watch,5000)||!ids(data.compare,3)||
      !plainObject(data.quotes)||!plainObject(e)||!validInt(e.min,1,5000)||!validInt(e.max,e.min,5000)||
-     !validInt(e.sword,0,200)||!validInt(e.charm,0,1000000)||!validInt(e.boss,0,1000000)||
+     !validInt(e.sword,0,200)||!validInt(e.axe??123,0,200)||!validInt(e.charm,0,1000000)||!validInt(e.boss,0,1000000)||
      typeof data.sort!=="string"||!Object.hasOwn(SORTS,data.sort)||!Array.isArray(data.presets)||data.presets.length>24)
     throw Error("Wybierz prawidłowy plik kopii Bazaar Hunter.");
-  const prices={...imported}, rows=new Map(baseRows().map(a=>[a.id,a]));
+  const prices={...imported}, rows=new Map(allWeapons().map(a=>[a.id,a]));
   let added=0,skipped=0;
   for(const [key,q] of Object.entries(data.quotes)){
     const match=/^([1-9]\d*)\.(exevo|exiva)$/.exec(key);
@@ -1698,8 +1738,8 @@ function prepareCopy(data){
     local.push(p);
   }
   if(local.length>24) throw Error("Po połączeniu byłoby ponad 24 profile. Usuń zbędne i spróbuj ponownie.");
-  const ek=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,e[k]]));
-  return {added,skipped,values:{filters:readFilters(data.filters),sort:data.sort,wait:data.wait===true,compact:data.compact===true,
+  const ek=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,e[k]??EK_DEFAULT[k]]));
+  return {added,skipped,values:{weapon:data.weapon==="axe"?"axe":"sword",filters:readFilters(data.filters),sort:data.sort,wait:data.wait===true,compact:data.compact===true,
     homeRadar:data.homeRadar===true,watch:{add:combined,remove:[]},compare:[...new Set(data.compare)],ek,
     flipTrades:FlipLog.combine(data.flipTrades??[]),flipPrefs:readFlipPrefs(data.flipPrefs),presets:local,portalPrices:prices}};
 }
@@ -1719,7 +1759,7 @@ async function loadCopy(file){
     const {values,added,skipped}=prepareCopy(raw);
     if(!confirm("Wczytać kopię? Zastąpi filtry, tryb widoku, profil EK, ustawienia flipów i porównanie. Połączę profile, obserwowane i transakcje flipów. Zachowam nowsze wpisy. Wyceny do dodania: "+added+", pominięte: "+skipped+". Budżet EK: "+(values.filters.budget==null?"bez limitu":coins(values.filters.budget))+".")) return;
     saveLocalBatch(values);
-    for(const k of ["watch","filters","sort","wait","compact","compare"]) ui[k]=values[k];
+    for(const k of ["watch","filters","sort","wait","compact","compare","weapon"]) ui[k]=values[k];
     radar.profile=values.ek;
     Object.assign(imported,values.portalPrices);
     Flips.restorePrefs(values.flipPrefs);
@@ -1764,9 +1804,10 @@ function settings() {
     ${backupPanel()}
     <div class="card"><h3>Filtry i budżet na tym urządzeniu</h3>${presetPanel("ek")}${filterForm()}</div>
     <div class="card"><h3>Kryteria skanera i alertów</h3>
-      <p class="hint">Discord · nowe okazje od ${tc(policy().min_score)} pkt, według kosztu transferu po zakupie. Lokalny budżet i tryb oczekiwania pozostają na urządzeniu. Alerty zmian bidów obejmują cały ranking.</p>
+      <p class="hint">Discord · nowe okazje od ${tc(policy().min_score)} pkt, według kosztu transferu po zakupie. Lokalny budżet i tryb oczekiwania pozostają na urządzeniu. Alerty zmian bidów dotyczą profilu na GitHubie (${skillName(DATA.criteria.weapon||"sword")} ${tc(skillMin(DATA.criteria.weapon||"sword"))}+) i aukcji zapisanych tam do obserwacji. Przełącznik w rankingu zmienia tylko widok na urządzeniu.</p>
       <p class="small dim" style="margin-bottom:10px">Ta strona nie może sama zapisać zmian w repozytorium i nie prosi o hasło ani token. Skopiuj ustawienia i wklej je na GitHubie. Zadziałają przy następnym przebiegu.</p>
-      <div class="form">${input("target_world", "Świat docelowy", "text")}${input("level_from", "Szukaj od level")}${input("level_to", "do level")}${input("min_sword", "Sword min. (0 = dowolny)")}</div>
+      <div class="form">${input("target_world", "Świat docelowy", "text")}${input("level_from", "Szukaj od level")}${input("level_to", "do level")}${input("min_axe", "Axe min.")}${input("min_sword", "Sword min.")}
+      <label>Profil Discord<select data-scanner="weapon"><option value="axe" ${s.weapon==="axe"?"selected":""}>Axe</option><option value="sword" ${s.weapon==="sword"?"selected":""}>Sword</option></select></label></div>
       <p class="small" style="margin-bottom:8px">Budżet i obserwowane zostają na tym urządzeniu. Plik na GitHubie zawiera wyłącznie publiczne kryteria.</p>
       ${problem ? `<p class="bad">${problem}</p>` : `<ol style="margin:0 0 10px 18px" class="small"><li>Skopiuj.</li><li>Otwórz plik na GitHubie, zaznacz całą treść i wklej.</li><li>Kliknij „Commit changes”.</li></ol>
       <div class="row wrap"><button class="primary" data-copy>1. Kopiuj ustawienia</button>
@@ -1774,7 +1815,7 @@ function settings() {
       <details style="margin-top:10px"><summary class="small">Pokaż treść</summary><textarea rows="11" readonly>${esc(json)}</textarea></details>`}</div>
     <div class="card"><h3>Koszty i wagi oceny</h3>
       <div class="line"><span class="dim">Transfer / express</span><b>${tc(DATA.costs.transfer)} / ${tc(DATA.costs.express_transfer)} TC</b></div>
-      ${Object.entries(PARTS).filter(([k]) => k in DATA.score_weights).map(([k, label]) => `<div class="line"><span class="dim">${label}</span><b>${esc(DATA.score_weights[k])}</b></div>`).join("")}
+      ${Object.entries(PARTS).filter(([k]) => k in DATA.score_weights).map(([k, label]) => `<div class="line"><span class="dim">${k==="sword"?"Skill (Axe lub Sword)":label}</span><b>${esc(DATA.score_weights[k])}</b></div>`).join("")}
       ${edit("weights.json") ? `<p style="margin-top:10px"><a href="${esc(edit("weights.json"))}" target="_blank" rel="noopener">Zmień wagi w weights.json</a></p>` : ""}</div>`;
 }
 
@@ -1810,7 +1851,7 @@ function hover(el, xs, text) {
 }
 
 function marketChart(el) {
-  const band = DATA.market.bands.find(b => b.label === ui.band), key = ui.strong ? "sword123" : "all";
+  const band = weaponMarket().bands.find(b => b.label === ui.band), key = ui.strong ? weapon()+"123" : "all";
   const sold = band.series[key], asking = band.asking[key];
   const months = [...new Set([...sold, ...asking].map(r => r.month))].sort();
   if (!months.length) { el.innerHTML = `<p class="dim">Za mało sprzedaży w tym przedziale.</p>`; return; }
@@ -1929,11 +1970,15 @@ function render() {
   const expanded=[...view.querySelectorAll("details.fold[open]")].map(el=>el.querySelector("summary").textContent);
   const draftEK=route==="radar" && view.querySelector(".radarPrefs[open] #ekPrefs");
   const draftFields=draftEK?new FormData(draftEK):null;
-  view.innerHTML = route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)();
+  const picker=["ranking","radar","zmiany","wyceny","market","compare","settings"].includes(route);
+  view.innerHTML = (picker?weaponBar():"") + (route.startsWith("a/") ? detail(+route.slice(2)) : (Object.hasOwn(views,route)?views[route]:ranking)());
   for(const el of view.querySelectorAll("details.fold")) if(expanded.includes(el.querySelector("summary").textContent)) el.open=true;
   if(draftFields){
     $(".radarPrefs").open=true;
-    for(const [key,value] of draftFields) $("#ekPrefs").elements.namedItem(key).value=value;
+    for(const [key,value] of draftFields){
+      const field=$("#ekPrefs").elements.namedItem(key);
+      if(field) field.value=value;
+    }
   }
   view.querySelectorAll("[data-chart]").forEach(el => (el.dataset.chart === "market" ? marketChart : bidChart)(el));
   $("#filters")?.addEventListener("toggle", e => {
@@ -1951,6 +1996,17 @@ view.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
+  if (["axe","sword"].includes(d.weapon)){
+    if (weapon()!==d.weapon) {
+      ui.weapon=d.weapon;
+      save_("weapon",ui.weapon);
+      radar.all=false;
+      evaluation.count=15;
+      syncFeedback=null;
+      render();
+    }
+    return;
+  }
   if ("epCopy" in d) {
     const field=$("[data-ep-code]"), message=$("#ep-copy-status");
     const manual=()=>{
@@ -1967,7 +2023,10 @@ view.addEventListener("click", e => {
   if("ekReset" in d){
     radar.profile={...EK_DEFAULT};
     save_("ek",radar.profile);
-    for(const [k,v] of Object.entries(radar.profile)) $("#ekPrefs").elements.namedItem(k).value=v;
+    for(const [k,v] of Object.entries(radar.profile)){
+      const field=$("#ekPrefs").elements.namedItem(k);
+      if(field) field.value=v;
+    }
     render();return;
   }
   if ("moreResults" in d) { evaluation.count+=30;render();return; }
@@ -2054,7 +2113,7 @@ view.addEventListener("submit", e=>{
   if(e.target.id!=="ekPrefs") return;
   e.preventDefault();
   const values=new FormData(e.target);
-  const profile=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,Number(values.get(k))]));
+  const profile=Object.fromEntries(Object.keys(EK_DEFAULT).map(k=>[k,values.has(k)?Number(values.get(k)):radar.profile[k]]));
   if(profile.max<profile.min) { $("[data-pref-error]").textContent="Sprawdź zakres leveli."; return; }
   radar.profile=profile;
   ui.filters.budget=values.get("budget");

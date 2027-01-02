@@ -504,3 +504,23 @@ table.compare{table-layout:fixed;width:100%}
   .presets .row,.presetRows{max-width:620px}
 }
 @media(min-width:1070px){.radarGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* The app update notice is independent of the scanner's data status. */
+.app-update{max-width:1152px;margin:10px auto 0;padding:10px 12px;border:1px solid #6d5936}
+.app-update:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.app-update button{font-size:13px;font-weight:650;min-height:36px;color:var(--accent)}
+@media(max-width:1180px){.app-update{margin-inline:14px}}
+
+/* EK ranking · one tap for either skill, counts before local filters */
+.weaponBar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:4px;
+  max-width:540px;margin:0 auto 10px;background:var(--sunk);border-radius:16px}
+.weaponBar button{display:flex;align-items:center;justify-content:center;gap:8px;
+  background:transparent;border:1px solid transparent;border-radius:12px;padding:8px 4px;
+  min-height:44px;color:var(--dim);font:650 15px/1.2 var(--num);white-space:nowrap}
+.weaponBar svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.9;
+  stroke-linecap:round;stroke-linejoin:round;flex:none}
+.weaponBar b{font:650 13px/1.4 var(--num);font-variant-numeric:tabular-nums;
+  background:var(--card2);border-radius:12px;min-width:24px;padding:1px 5px}
+.weaponBar button[aria-pressed=true]{background:#302b20;border-color:#785d2a;color:var(--accent)}
+.weaponBar button[aria-pressed=true] b{color:#261d08;background:var(--accent)}
+@media(max-width:365px){.weaponBar button{gap:4px;font-size:14px}.weaponBar svg{width:17px}}
