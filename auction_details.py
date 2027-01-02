@@ -132,7 +132,7 @@ def enrich(records, now, wiki=None):
             fields = client.get_details(row)
             d.update(fields)
             d.update(details_version=VERSION, wiki_at=now.isoformat(timespec="seconds"))
-            d["missing"] = [k for k in ("sword","charm_total","boss_points") if d.get(k) is None]
+            d["missing"] = [k for k in (d.get("weapon", "sword"), "charm_total", "boss_points") if d.get(k) is None]
             errors = 0
         except Blocked:
             print("Tibia-Wiki odmawia dostępu. Kończę pobieranie opisów.")

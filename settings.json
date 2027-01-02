@@ -4,6 +4,8 @@
   "level_from": 700,
   "level_to": 1500,
   "min_sword": 120,
+  "min_axe": 123,
+  "weapon": "axe",
   "budget_tc": null,
   "watch_ids": []
 }

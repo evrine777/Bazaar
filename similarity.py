@@ -6,7 +6,7 @@ from statistics import median
 def weight(x, sale, cut):
     age = (date.fromisoformat(cut) - date.fromisoformat(sale["end"])).days
     distance = 0.0
-    for field, scale in (("level", 40), ("sword", 2), ("charm", 2500),
+    for field, scale in (("level", 40), (x.get("weapon", "sword"), 2), ("charm", 2500),
                          ("boss", 4000), ("greater_gems", 10)):
         a, b = x.get(field), sale.get(field)
         distance += min(2, abs(a - b) / scale) if a is not None and b is not None else 1
@@ -43,7 +43,7 @@ def alternative(x, sales, cut):
             return price
 
 
-def study(sales, index, cut, windows):
+def study(sales, index, cut, windows, weapon="sword"):
     """Daily walk forward over the last 90 archive days, same targets for both medians."""
     errors = [[], []]
     eligible = 0
@@ -51,8 +51,9 @@ def study(sales, index, cut, windows):
     for x in sales:
         end = x["end"]
         if not (0 < (last - date.fromisoformat(end)).days <= 90 and 700 <= x["level"] <= 1500
-                and (x.get("sword") or 0) >= 120 and x.get("charm") is not None and x["price"] > 0):
+                and (x.get(weapon) or 0) >= 120 and x.get("charm") is not None and x["price"] > 0):
             continue
+        x = dict(x, weapon=weapon)
         eligible += 1
         comparisons = index.find(x, end)
         day = date.fromisoformat(end)

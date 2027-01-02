@@ -22,6 +22,7 @@ import bazaar_hunter
 import bid_alerts
 import collector
 import config
+from report import skill_text
 import decision
 import export
 import portal_quotes
@@ -222,7 +223,7 @@ def embed(event):
     if r.get("source_at"):
         worth += f" · odczyt <t:{int(datetime.fromisoformat(r['source_at']).timestamp())}:R>"
     lines = [
-        f"{r['level']} level, sword {r['sword']}, {r['world']}", price, worth,
+        f"{r['level']} level, {skill_text(r)}, {r['world']}", price, worth,
         f"Ocena {r['score']}/100 · charm {tc(r['charm'])} · boss {tc(r['boss'])}",
         transfer_line(r),
         f"Koniec <t:{end}:R> (<t:{end}:f>)",
@@ -300,7 +301,8 @@ def get_valuator(today):
             cached = pickle.load(f)
     except Exception as e:  # brak pliku albo niezgodny format: uczymy od nowa
         print(f"Brak modelu w cache ({type(e).__name__})")
-    # Model z cache bez uśredniania pochodzi ze starszej wersji.
+    if cached and not hasattr(cached["valuator"], "axe_bands"):
+        cached = None  # pre-Axe weights use a different input matrix
     if cached and cached["day"] == today and "parts" in cached["valuator"].model.__dict__:
         return cached["valuator"]
     try:
@@ -328,7 +330,7 @@ def heartbeat(discord, state, settings, rows, now):
              f"Exiva Trade · skan <t:{int(now.timestamp())}:f>"]
     for r in ranked[:3]:
         kind = "bid" if r["bid_type"] == "Current Bid" else "minimum"
-        lines.append(f"**{r['name']}** · {r['level']} lvl · sword {r['sword']} · "
+        lines.append(f"**{r['name']}** · {r['level']} lvl · {skill_text(r)} · "
                      f"CP {tc(r['charm'])} · BP {tc(r['boss'])} · {kind} {tc(r['bid'])} TC\n{transfer_line(r)}")
     if ranked:
         lines.append("Ranking według punktów. Przed zakupem sprawdź transfer i aktualny bid.")
@@ -375,17 +377,26 @@ def run(store, discord, settings, now=None, online=True):
         return False
     seen = set(state.get("seen_ids") or [])
     valuator = get_valuator(now.date().isoformat()) if online else None
-    rows = [r for r in bazaar_hunter.ranking(store, valuator, online=False) if r["id"] in seen]
-    for row in rows:
+    profiles = {weapon: bazaar_hunter.ranking(store, valuator, online=False, weapon=weapon, seen=seen)
+                for weapon in config.skill_limits()}
+    # A dual-skilled EK can appear in both views. Keep one prediction and at
+    # most one Discord event per ID, prioritising the configured weapon.
+    preferred = profiles[config.WEAPON]
+    other = profiles["sword" if config.WEAPON == "axe" else "axe"]
+    preferred_ids = {row["id"] for row in preferred}
+    rest = [row for row in other if row["id"] not in preferred_ids]
+    for row in preferred + rest:
         store.save_prediction(row, now)
-    dashboard = export.build(store, state, rows, valuator, True, now)
+    rows = preferred + [r for r in rest if r["id"] in settings["watch_ids"]]
+    dashboard = export.build(store, state, profiles["sword"], valuator, True, now, profiles["axe"])
     dashboard["policy"] = dict(decision.POLICY, min_score=settings["min_score"])
     dashboard["status"]["attempt_at"] = now.isoformat()
     dashboard["status"]["skipped_stale"] = getattr(store, "skipped_stale", 0)
     if online:
         portal_quotes.add_exevo(dashboard)
     export.write(dashboard)
-    print(f"Panel: {len(rows)} ofert, wyceniono {sum(r['value'] is not None for r in rows)}")
+    for weapon, offers in profiles.items():
+        print(f"Panel {weapon}: {len(offers)} ofert, wyceniono {sum(r['value'] is not None for r in offers)}")
     if online and valuator is None:
         print("::warning::Brak archiwum wycen, publikuję same aukcje")
     heartbeat(discord, state, settings, rows, now)

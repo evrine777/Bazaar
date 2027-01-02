@@ -78,7 +78,7 @@ def exevo_cards(html):
     return result, bool(doc.select_one('button[aria-label="Go to next page"]:not([disabled])'))
 
 
-def fetch_exevo(ids, get=requests.get):
+def fetch_exevo(ids, get=requests.get, weapon="sword"):
     """One filtered list per page. Stop on any denial or unexpected markup."""
     result = {}
     options = dict(headers={"User-Agent": config.USER_AGENT, "Accept-Language": "en"},
@@ -89,8 +89,8 @@ def fetch_exevo(ids, get=requests.get):
         return result
     rules = RobotFileParser()
     rules.parse(robots.text.splitlines() if robots.status_code == 200 else [])
-    params = dict(vocation=1, skillKey="sword", minLevel=config.LEVEL_FROM,
-                  minSkill=config.MIN_SWORD, maxLevel=config.LEVEL_TO)
+    params = dict(vocation=1, skillKey=weapon, minLevel=config.LEVEL_FROM,
+                  minSkill=config.skill_limits()[weapon], maxLevel=config.LEVEL_TO)
     previous = set()
     for page in range(1, 5):
         if page > 1:
@@ -117,11 +117,21 @@ def fetch_exevo(ids, get=requests.get):
 
 
 def add_exevo(dashboard, fetch=fetch_exevo):
-    auctions = dashboard["auctions"]
+    auctions = dashboard["auctions"] + dashboard.get("axe_auctions", [])
     if not auctions:
         return
     try:
-        quotes = fetch({a["id"] for a in auctions})
+        # Only one request sequence when the portal declines access or has no prices.
+        first = config.WEAPON if "axe_auctions" in dashboard else "sword"
+        groups = {"sword": dashboard["auctions"], "axe": dashboard.get("axe_auctions", [])}
+        quotes = {}
+        for weapon in (first, "sword" if first == "axe" else "axe"):
+            ids = {a["id"] for a in groups[weapon]} - quotes.keys()
+            if ids:
+                found = fetch(ids, weapon=weapon) if weapon == "axe" else fetch(ids)
+                quotes.update(found)
+                if not found:
+                    break
         for row in auctions:
             row["exevo_quote"] = quotes.get(row["id"], {})
         count = sum("tc" in q for q in quotes.values())

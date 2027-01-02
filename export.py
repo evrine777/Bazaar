@@ -13,8 +13,8 @@ import scoring
 
 PATH = "data.json"
 SCHEMA = 1
-SALE_FIELDS = ("name", "end", "level", "sword", "charm", "boss", "price")
-SWORD_BANDS = [("do 114", 0, 114), ("115-119", 115, 119), ("120-122", 120, 122),
+SALE_FIELDS = ("name", "end", "level", "sword", "axe", "charm", "boss", "price")
+SKILL_BANDS = [("do 114", 0, 114), ("115-119", 115, 119), ("120-122", 120, 122),
                ("123-124", 123, 124), ("125-127", 125, 127), ("128+", 128, 999)]
 
 
@@ -59,7 +59,8 @@ def closed(store, watch, now=None):
         d = json.loads(r["details"])
         pending = not r["final"]
         item = {"id": r["auction_id"], "name": r["name"], "level": r["level"],
-                "world": r["world"], "sword": d.get("sword"), "charm": d.get("charm_total"),
+                "world": r["world"], "sword": d.get("sword"), "axe": d.get("axe"),
+                "weapon": d.get("weapon", "sword"), "charm": d.get("charm_total"),
                 "bid": None if pending else r["bid"], "bid_type": r["bid_type"],
                 "status": "pending" if pending else r["status"],
                 "end": r["end"],
@@ -77,7 +78,7 @@ def accuracy(store):
         item = dict(r)
         item["sold"] = item.pop("bid_type") == "Winning Bid"
         details = json.loads(item.pop("details", None) or "{}")
-        item["sword"] = details.get("sword")
+        item.update(sword=details.get("sword"), axe=details.get("axe"), weapon=details.get("weapon", "sword"))
         gems = details.get("gems")
         item["greater_gems"] = None if gems is None else sum(
             g["gem"].startswith("Greater") for g in gems)
@@ -100,7 +101,7 @@ def months(sales, minimum=5):
     return [{"month": m, **stats(p)} for m, p in sorted(grouped.items()) if len(p) >= minimum]
 
 
-def market(valuator, level_from, level_to, today):
+def market(valuator, level_from, level_to, today, weapon="sword"):
     """Ceny transakcyjne i (osobno) żądane ceny niesprzedanych, w przedziałach po 100 level."""
     since = (today - dt.timedelta(days=90)).isoformat()
     first = max(level_from, 300) // 100 * 100
@@ -110,33 +111,34 @@ def market(valuator, level_from, level_to, today):
         inside = lambda s: low <= s["level"] < low + 100
         sold = [s for s in valuator.sales if inside(s)]
         unsold = [s for s in valuator.unsold if inside(s)]
-        recent = [s for s in sold if s["end"] >= since and s["sword"] is not None]
-        by_sword = []
-        for label, a, b in SWORD_BANDS:
-            prices = [s["price"] for s in recent if a <= s["sword"] <= b]
+        recent = [s for s in sold if s["end"] >= since and s.get(weapon) is not None]
+        by_skill = []
+        for label, a, b in SKILL_BANDS:
+            prices = [s["price"] for s in recent if a <= s.get(weapon) <= b]
             if len(prices) >= 3:
-                by_sword.append({"label": label, **stats(prices)})
-        strong = [s for s in sold if s["sword"] is not None and s["sword"] >= 123]
+                by_skill.append({"label": label, **stats(prices)})
+        strong = [s for s in sold if s.get(weapon) is not None and s.get(weapon) >= 123]
         bands.append({
             "label": f"{low}-{low + 99}",
-            "series": {"all": months(sold), "sword123": months(strong)},
+            "series": {"all": months(sold), weapon + "123": months(strong)},
             "asking": {"all": months(unsold),
-                       "sword123": months([s for s in unsold
-                                           if s["sword"] is not None and s["sword"] >= 123])},
-            "by_sword": by_sword,
+                       weapon + "123": months([s for s in unsold
+                                           if s.get(weapon) is not None and s.get(weapon) >= 123])},
+            "by_" + weapon: by_skill,
             "recent": [trim(s) for s in sorted(recent, key=lambda s: s["end"], reverse=True)
-                       if s["sword"] >= 123][:40],
+                       if s.get(weapon) >= 123][:40],
             "exiva": exiva.reference(low, fetch=False)})
     return {"archive_until": valuator.last, "transactions": len(valuator.sales),
-            "comparison_test": getattr(valuator, "comparison_test", None),
+            "comparison_test": getattr(valuator, "axe_test" if weapon == "axe" else "comparison_test", None),
             "correction": round(valuator.factor, 3),
-            "segment_correction": round(valuator.segment, 3), "bands": bands}
+            "segment_correction": round(valuator.axe_segment if weapon == "axe" else valuator.segment, 3), "bands": bands}
 
 
-def build(store, state, rows, valuator, fresh, now):
+def build(store, state, rows, valuator, fresh, now, axe_rows=None):
     weights = scoring.load_weights()
     watch = set()
-    active = {r["id"] for r in rows}
+    axe_rows = axe_rows or []
+    active = {r["id"] for r in rows + axe_rows}
     return {
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -146,10 +148,15 @@ def build(store, state, rows, valuator, fresh, now):
                    "valuation": valuator is not None},
         "criteria": {"target_world": config.TARGET_WORLD, "level_from": config.LEVEL_FROM,
                      "level_to": config.LEVEL_TO, "min_sword": config.MIN_SWORD,
+                     "min_axe": config.MIN_AXE, "weapon": config.WEAPON,
                      "budget_tc": None, "watch_ids": []},
         "costs": weights["costs"], "safety_margin": weights["safety_margin"],
         "score_weights": weights["score_weights"],
         "auctions": [auction(store, r) for r in rows],
+        # Keep the original Sword fields readable for older Home Screen installs.
+        "axe_auctions": [auction(store, r) for r in axe_rows],
+        "axe_market": None if valuator is None else market(
+            valuator, config.LEVEL_FROM, config.LEVEL_TO, now.date(), "axe"),
         "closed": [item for item in closed(store, watch, now) if item["id"] not in active],
         "accuracy": accuracy(store),
         "collected": collector.summary(store),

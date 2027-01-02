@@ -35,12 +35,24 @@ class Feed(Client):
         return obj
 
     def listings(self):
+        # OR between weapons. A single multi-skill filter could require BOTH skills.
+        found = {}
+        for weapon, minimum in config.skill_limits().items():
+            items = self._pages(weapon, minimum)
+            print(f"Exiva Trade: {weapon} {minimum}+ · {len(items)} ofert przed weryfikacją")
+            for item in items:
+                found.setdefault(int(item["auction_id"]), item)
+            if not minimum:  # an unfiltered query already includes both groups
+                break
+        return list(found.values())
+
+    def _pages(self, weapon, minimum):
         found = {}
         for page in range(1, config.MAX_LIST_PAGES + 1):
             params = dict(page_size=50, page=page, min_level=config.LEVEL_FROM,
                           max_level=config.LEVEL_TO)
-            if config.MIN_SWORD:
-                params["skill_min"] = f"sword:{config.MIN_SWORD}"
+            if minimum:
+                params["skill_min"] = f"{weapon}:{minimum}"
             params["sort"] = "ending_soon"
             data = self.get("/auctions/current?" + urlencode(params))
             items, total = data.get("items"), data.get("total")
@@ -89,15 +101,20 @@ def details(item, doc):
     # The listing contains spent points only. Zero available is valid.
     total = spent + available if None not in (spent, available) else None
     primary = item.get("primary_skill")
-    sword = number(item.get("primary_skill_level")) if primary == "sword_fighting" else None
-    d = dict(source="Exiva Trade", world_transfer=None, sword=skills.get("sword_fighting", sword),
+    def fighting(weapon):
+        key = weapon + "_fighting"
+        return skills.get(key, number(item.get("primary_skill_level")) if primary == key else None)
+
+    d = dict(source="Exiva Trade", world_transfer=None, sword=fighting("sword"), axe=fighting("axe"),
              charm_total=total, charm_available=available, charm_spent=spent,
              boss_points=number(raw.get("boss_points", item.get("boss_points"))),
              magic=skills.get("magic_level", number(item.get("magic_level"))),
              shielding=skills.get("shielding", number(item.get("shielding_level"))))
     for k in ("achievement_points", "bonus_promotion_points", "animus_masteries"):
         d[k] = number(raw.get(k))
-    d["missing"] = [k for k in ("sword", "charm_total", "boss_points") if d[k] is None]
+    d["missing"] = [k for k in ("charm_total", "boss_points") if d[k] is None]
+    if d["sword"] is None and d["axe"] is None:
+        d["missing"].append("skill")
     return d
 
 
@@ -172,7 +189,9 @@ def scan(store, client=None, now=None):
         for h, it in valid:
             aid = h["auction_id"]
             d = cached.get(aid, {})
-            if d.get("source") != "Exiva Trade" or d.get("missing"):
+            # Pre-Axe cache rows have no axe key. Recheck them without discarding a
+            # verified Sword, transfer or charm balance if a detail request fails.
+            if d.get("source") != "Exiva Trade" or d.get("missing") or "axe" not in d:
                 doc = {}
                 if calls < config.MAX_DETAILS_PER_RUN:
                     calls += 1
@@ -180,15 +199,26 @@ def scan(store, client=None, now=None):
                         doc = client.get(f"/auctions/{aid}")
                     except (requests.RequestException, ParseError):
                         print(f"Brak szczegółów aukcji {aid}, ponowię przy kolejnym skanie")
-                d = {**d, **details(it, doc)}
-            if d["sword"] is None or d["sword"] < config.MIN_SWORD:
+                fresh = details(it, doc)
+                if d.get("source") == "Exiva Trade":
+                    for field, value in fresh.items():
+                        if value is not None and field != "missing":
+                            d[field] = value
+                    if doc:
+                        d.setdefault("axe", None)
+                else:
+                    d = fresh
+            weapons = config.qualified(d)
+            if not weapons:
                 continue
+            d["weapon"] = config.WEAPON if config.WEAPON in weapons else weapons[0]
+            d["missing"] = [k for k in ("charm_total", "boss_points") if d.get(k) is None]
             d["source_at"] = stamp(it["last_scraped_at"]).isoformat()
             # Refresh from the same listing as the bid, even when skills are cached.
             d["exiva_quote"] = exiva_quote(it)
             records.append((h, d))
         if valid and not records:
-            raise ParseError("Brak potwierdzenia skilla sword w danych")
+            raise ParseError("Brak potwierdzenia skilla Axe lub Sword w danych")
     except (TypeError, KeyError, ValueError, AttributeError) as exc:
         raise ParseError(f"Zmieniony format Exiva Trade ({type(exc).__name__})") from exc
     auction_details.enrich(records, now)

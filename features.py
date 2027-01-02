@@ -9,7 +9,7 @@ GEM_CAP = 40
 
 # Kolejność ma znaczenie: tak model widzi kolumny. Questów tu nie ma: w archiwum
 # często ich brakuje albo są ucięte, więc nie da się ich porównać ze stroną aukcji.
-FEATURES = ["level", "sword", "magic", "shielding", "charm", "boss", "promotion", "animus",
+FEATURES = ["level", "sword", "axe", "magic", "shielding", "charm", "boss", "promotion", "animus",
             "mounts", "outfits", "achievements", "charm_expansion", "prey_slots",
             "weekly_expansion", "gems", "greater_gems", "fragments",
             "proficiencies", "mastery", "tier_sum", "store_items", "store_outfits", "store_mounts"]
@@ -39,7 +39,7 @@ def from_archive(row, d):
         return s[name][0] if name in s else None
 
     return {
-        "level": row["level"], "sword": skill("sword_fighting"), "magic": skill("magic_level"),
+        "level": row["level"], "sword": skill("sword_fighting"), "axe": skill("axe_fighting"), "magic": skill("magic_level"),
         "shielding": skill("shielding"),
         "charm": _add(g.get("spent_charm_points"), g.get("available_charm_points")),
         "boss": g.get("boss_points"), "promotion": g.get("bonus_promotion_points"),
@@ -76,7 +76,7 @@ def from_scan(level, world, d):
     store = {key: None if not sections else sections.get(title, 0) for key, title in STORE.items()}
     return {
         **store,
-        "level": level, "sword": d.get("sword"), "magic": d.get("magic"),
+        "level": level, "sword": d.get("sword"), "axe": d.get("axe"), "magic": d.get("magic"),
         "shielding": d.get("shielding"), "charm": d.get("charm_total"),
         "boss": d.get("boss_points"), "promotion": d.get("bonus_promotion_points"),
         "animus": d.get("animus_masteries"), "mounts": d.get("mounts"),

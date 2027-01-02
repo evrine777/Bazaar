@@ -25,7 +25,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 
 from features import FEATURES
 
-REQUIRED = ("level", "sword", "charm", "boss")
+REQUIRED = ("level", "charm", "boss")
 BAGS, BAG_PERCENT = 7, 85
 CORRECTION_DAYS = 30
 CORRECTION_SHRINK = 0.7
@@ -34,7 +34,7 @@ CALIBRATION_LEVELS = (600, 1100)
 # dwóch ostatnich 30-dniowych testów; w sprawdzeniu 26.12.2026 (n=579) typowy błąd
 # spadł z 13,5% do 12,0%, a zawyżenia o ponad 20% z 26% do 18%.
 SEGMENT_LEVELS = (700, 1100)
-SEGMENT_SWORD = 115
+SEGMENT_SKILL = 115
 SEGMENT_FOLDS = 2
 SEGMENT_MIN = 100
 CLASSES = ("mocna", "średnia", "słaba")
@@ -43,7 +43,7 @@ CLASSES = ("mocna", "średnia", "słaba")
 MARKET_WINDOWS = (45, 90, 180)
 MARKET_MIN = 5
 # grupy cech do pokazania, z czego składa się wycena
-GROUPS = [("Level", ["level"]), ("Sword", ["sword"]),
+GROUPS = [("Level", ["level"]), ("Sword", ["sword"]), ("Axe", ["axe"]),
           ("Charm points", ["charm", "charm_expansion"]),
           ("Boss points", ["boss", "promotion"]),
           ("Gemy i mastery", ["gems", "greater_gems", "fragments", "proficiencies", "mastery"]),
@@ -113,18 +113,20 @@ class Comparables:
     def __init__(self, sales):
         self.sales = sales
         self.level = np.array([s["level"] for s in sales], float)
-        self.sword = np.array([s["sword"] or -99 for s in sales], float)
+        self.skills = {key: np.array([s.get(key) or -99 for s in sales], float)
+                       for key in ("sword", "axe")}
         self.charm = np.array([-1e9 if s["charm"] is None else s["charm"] for s in sales], float)
         self.end = np.array([s["end"] for s in sales])
 
     def find(self, x, cut):
-        """Sprzedaże z 180 dni przed `cut`: level ±40, sword ±2, charm ±2500."""
-        mask = ((np.abs(self.level - x["level"]) <= 40) & (np.abs(self.sword - x["sword"]) <= 2)
+        """Sprzedaże z 180 dni przed `cut`: level ±40, ten sam skill ±2, charm ±2500."""
+        weapon = x.get("weapon", "sword")
+        mask = ((np.abs(self.level - x["level"]) <= 40) & (np.abs(self.skills[weapon] - x[weapon]) <= 2)
                 & (np.abs(self.charm - x["charm"]) <= 2500)
                 & (self.end >= shift(cut, -180)) & (self.end < cut))
         found = [self.sales[i] for i in np.flatnonzero(mask)]
         found.sort(key=lambda s: abs(s["level"] - x["level"]) / 40
-                   + abs(s["sword"] - x["sword"]) / 2 + abs(s["charm"] - x["charm"]) / 2500
+                   + abs(s[weapon] - x[weapon]) / 2 + abs(s["charm"] - x["charm"]) / 2500
                    + abs((s["boss"] or 0) - x["boss"]) / 4000)
         return found
 
@@ -165,15 +167,23 @@ def backtest(sales, folds=3, levels=CALIBRATION_LEVELS):
             continue
         model, factor, _ = fit_corrected(sales, cut)
         for sale, estimate in zip(test, model.predict(test) * factor):
-            grade, _ = classify(estimate, comparables.find(sale, cut))
-            results.append({"sale": sale, "estimate": float(estimate), "grade": grade,
-                            "cut": cut})
+            for weapon in ("sword", "axe"):
+                if sale.get(weapon) is None:
+                    continue
+                # Both profiles share the model with two distinct inputs. Calibrate
+                # each profile only against historical observations of that skill.
+                if weapon == "axe" and sale[weapon] < SEGMENT_SKILL:
+                    continue
+                target = dict(sale, weapon=weapon)
+                grade, _ = classify(estimate, comparables.find(target, cut))
+                results.append({"sale": target, "estimate": float(estimate), "grade": grade,
+                                "cut": cut})
     return results
 
 
 def in_segment(x):
     return (SEGMENT_LEVELS[0] <= x["level"] <= SEGMENT_LEVELS[1]
-            and (x["sword"] or 0) >= SEGMENT_SWORD)
+            and (x.get(x.get("weapon", "sword")) or 0) >= SEGMENT_SKILL)
 
 
 def segment_factor(results):
@@ -201,32 +211,44 @@ class Valuator:
         self.cut = cut
         self.comparables = Comparables(sales)
         results = backtest(sales)
-        self.comparison_test = None
+        sword = [r for r in results if r["sale"]["weapon"] == "sword"]
+        axe = [r for r in results if r["sale"]["weapon"] == "axe"]
+        self.segment, self.bands = self.calibrate(sword)
+        self.axe_segment, self.axe_bands = self.calibrate(axe)
+        self.comparison_test = self.axe_test = None
         try:
             self.comparison_test = similarity.study(sales, self.comparables, cut, MARKET_WINDOWS)
+            self.axe_test = similarity.study(sales, self.comparables, cut, MARKET_WINDOWS, "axe")
         except (KeyError, ValueError, TypeError, ArithmeticError) as exc:
             print(f"::warning::Brak testu median ({type(exc).__name__})")
-        self.segment = segment_factor(results)
-        results = [dict(r, estimate=r["estimate"] * (self.segment if in_segment(r["sale"]) else 1.0))
+
+    @staticmethod
+    def calibrate(results):
+        segment = segment_factor(results)
+        results = [dict(r, estimate=r["estimate"] * (segment if in_segment(r["sale"]) else 1.0))
                    for r in results]
-        self.bands = {}
+        bands = {}
         for grade in CLASSES:
             errors = np.array([np.log(r["sale"]["price"] / r["estimate"])
                                for r in results if r["grade"] == grade])
             if len(errors) >= 30:
-                self.bands[grade] = {
+                bands[grade] = {
                     "low": float(np.exp(np.quantile(errors, 0.2))),
                     "high": float(np.exp(np.quantile(errors, 0.8))),
                     "error": float(np.median(np.abs(np.expm1(-errors)))), "n": len(errors)}
 
+        return segment, bands
+
     def scale(self, x):
         """Mnożnik rynkowy dla postaci; to samo dla wyceny i jej rozkładu."""
-        return self.factor * (self.segment if in_segment(x) else 1.0)
+        segment = self.axe_segment if x.get("weapon") == "axe" else self.segment
+        return self.factor * (segment if in_segment(x) else 1.0)
 
     def value(self, x):
         out = {"value": None, "low": None, "high": None, "confidence": None, "reason": "",
                "comps": [], "asking": None, "effects": [], "structure": None}
-        missing = [f for f in REQUIRED if x.get(f) is None]
+        weapon = x.get("weapon", "sword")
+        missing = [f for f in (*REQUIRED, weapon) if x.get(f) is None]
         if missing:
             out["reason"] = "brak danych: " + ", ".join(missing)
             return out
@@ -241,10 +263,11 @@ class Valuator:
         age = (dt.date.fromisoformat(self.today) - dt.date.fromisoformat(self.last)).days
         if grade and age > 45:
             grade, why = "słaba", why + f", archiwum sprzed {age} dni"
-        if grade not in self.bands:
+        bands = self.axe_bands if weapon == "axe" else self.bands
+        if grade not in bands:
             out["reason"] = why if grade is None else f"brak testu błędu dla klasy {grade}"
             return out
-        band = self.bands[grade]
+        band = bands[grade]
         out.update(value=int(round(estimate, -1)), low=int(round(estimate * band["low"], -1)),
                    high=int(round(estimate * band["high"], -1)), confidence=grade,
                    reason=f"{why}; typowy błąd takich wycen w teście {band['error']:.0%}",
@@ -261,7 +284,8 @@ class Valuator:
 
     def effects(self, x, comps, estimate):
         """Ile zmienia się wycena modelu, gdy cechę zastąpić typową dla podobnych postaci."""
-        labels = {"sword": "sword", "charm": "charm", "boss": "boss points",
+        weapon = x.get("weapon", "sword")
+        labels = {weapon: weapon, "charm": "charm", "boss": "boss points",
                   "greater_gems": "greater gems", "mastery": "mastery", "tier_sum": "tiery przedmiotów"}
         keys, variants = [], []
         for key in labels:
@@ -309,9 +333,10 @@ class Valuator:
 
     def asking(self, x):
         """Oferty, których nikt nie kupił (tylko informacja, nie wchodzą do wyceny)."""
+        weapon = x.get("weapon", "sword")
         prices = [s["price"] for s in self.unsold
-                  if abs(s["level"] - x["level"]) <= 40 and s["sword"] is not None
-                  and abs(s["sword"] - x["sword"]) <= 2 and s["charm"] is not None
+                  if abs(s["level"] - x["level"]) <= 40 and s.get(weapon) is not None
+                  and abs(s[weapon] - x[weapon]) <= 2 and s["charm"] is not None
                   and abs(s["charm"] - x["charm"]) <= 2500
                   and s["end"] >= shift(self.cut, -180)]
         if not prices:

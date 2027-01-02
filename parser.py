@@ -158,7 +158,7 @@ def parse_details(html):
     spent, free = num("Spent Charm Points"), num("Available Charm Points")
     d = {
         "skills": skills,
-        "sword": skills.get("Sword Fighting"),
+        "sword": skills.get("Sword Fighting"), "axe": skills.get("Axe Fighting"),
         "charm_spent": spent,
         "charm_available": free,
         "charm_total": spent + free if spent is not None and free is not None else None,

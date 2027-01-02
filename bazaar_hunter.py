@@ -118,12 +118,13 @@ def load_valuator(args=None):
         print(f"Brak wyceny: {e}")
 
 
-def evaluate(row, worlds, valuator, weights, online=True):
+def evaluate(row, worlds, valuator, weights, online=True, weapon=None):
     """Pełna ocena jednej aukcji: wycena, koszty, ocena, uzasadnienie."""
     d = json.loads(row["details"])
     ok, why = analysis.transfer_check(row["world"], config.TARGET_WORLD, worlds,
                                       d["world_transfer"])
     x = features.from_scan(row["level"], row["world"], d)
+    x["weapon"] = weapon or d.get("weapon") or ("axe" if "axe" in config.qualified(d) else "sword")
     v = valuator.value(x) if valuator else {
         "value": None, "low": None, "high": None, "confidence": None, "reason": "brak archiwum",
         "comps": [], "asking": None, "effects": [], "structure": None}
@@ -181,7 +182,8 @@ def evaluate(row, worlds, valuator, weights, online=True):
             notes.append(f"do końca {hours / 24:.1f} dnia".replace(".", ",") + ", bid może mocno wzrosnąć")
     return {
         **route, **immediate, "source_at": d.get("source_at"), "similar": similar, "waiting": waiting, "id": row["auction_id"], "name": row["name"],
-        "level": row["level"], "world": row["world"], "sword": x["sword"], "charm": x["charm"],
+        "level": row["level"], "world": row["world"], "weapon": x["weapon"],
+        "sword": x["sword"], "axe": x["axe"], "charm": x["charm"],
         "boss": x["boss"], "greater_gems": ranked["greater_gems"], "mastery": ranked["mastery"],
         "quests": x["quests"], "free_quests": ranked["free_quests"], "store": ranked["store"], "store_items": x["store_items"], "bid_type": row["bid_type"], "bid": row["bid"],
         "value": v["value"], "value_low": v["low"], "value_high": v["high"],
@@ -196,11 +198,12 @@ def evaluate(row, worlds, valuator, weights, online=True):
     }
 
 
-def ranking(store, valuator, online=True):
+def ranking(store, valuator, online=True, weapon=None, seen=None):
     worlds, weights = store.worlds(), scoring.load_weights()
-    rows = [evaluate(r, worlds, valuator, weights, online)
+    rows = [evaluate(r, worlds, valuator, weights, online, weapon)
             for r in store.rows("final=0 AND details IS NOT NULL AND end>?", (now(),))
-            if "Knight" in r["vocation"]]
+            if "Knight" in r["vocation"] and (seen is None or r["auction_id"] in seen)
+            and (not weapon or weapon in config.qualified(json.loads(r["details"])))]
     # nie do przeniesienia na koniec, reszta według oceny
     return sorted(rows, key=lambda x: (x["transfer"] == "NIE", -x["score"]))
 

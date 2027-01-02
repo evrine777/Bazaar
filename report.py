@@ -5,7 +5,7 @@ import csv
 import numpy as np
 
 COLUMNS = [("score", "ocena_0_100"), ("data_pct", "dane_%"), ("id", "id"), ("name", "nazwa"),
-           ("level", "level"), ("world", "swiat"), ("sword", "sword"), ("charm", "charm"),
+           ("level", "level"), ("world", "swiat"), ("weapon", "broń"), ("sword", "sword"), ("axe", "axe"), ("charm", "charm"),
            ("boss", "boss"), ("greater_gems", "greater_gems"), ("mastery", "mastery"),
            ("quests", "questy"), ("bid_type", "rodzaj_oferty"), ("bid", "bid_TC"),
            ("extra_cost", "koszty_TC"), ("value", "wartosc_TC"), ("value_low", "wartosc_od"),
@@ -14,7 +14,7 @@ COLUMNS = [("score", "ocena_0_100"), ("data_pct", "dane_%"), ("id", "id"), ("nam
            ("confidence", "wiarygodnosc_oparcie_w_danych"), ("reason", "podstawa"), ("transfer", "transfer"),
            ("transfer_info", "transfer_info"), ("end_utc", "koniec_utc"), ("notes", "uwagi"), ("braki", "braki_danych")]
 
-PART_NAMES = {"price_gap": "okazja cenowa", "sword": "sword", "charm": "charm",
+PART_NAMES = {"price_gap": "okazja cenowa", "sword": "sword", "axe": "axe", "charm": "charm",
               "boss": "boss", "level": "level", "gems": "gemy", "mastery": "mastery",
               "free_quests": "Soul War i Primal", "quests": "questy", "collections": "outfity, mounty, store", "transfer": "transfer"}
 
@@ -27,8 +27,13 @@ def gap(r):
     return "?" if r["gap_tc"] is None else f"{r['gap_tc']:+} TC ({r['gap_pct']:+}%)"
 
 
+def skill_text(row):
+    weapon = row.get("weapon", "sword")
+    return f"{weapon.title()} {tc(row.get(weapon))}"
+
+
 def line(r):
-    base = f"{r['score']:5} | {r['name']} ({r['level']}, sword {r['sword']}) | {r['bid_type']} {tc(r['bid'])}"
+    base = f"{r['score']:5} | {r['name']} ({r['level']}, {skill_text(r)}) | {r['bid_type']} {tc(r['bid'])}"
     if r["value"] is None:
         return f"{base} | brak wyceny: {r['reason']} | id {r['id']}"
     return (f"{base} | wartość {tc(r['value'])} ({tc(r['value_low'])}-{tc(r['value_high'])}) | "
@@ -38,7 +43,7 @@ def line(r):
 
 def block(r):
     out = [f"## {r['name']} · ocena {r['score']}/100",
-           f"Level {r['level']}, {r['world']}, sword {r['sword']}, charm {tc(r['charm'])}, "
+           f"Level {r['level']}, {r['world']}, {skill_text(r)}, charm {tc(r['charm'])}, "
            f"boss {tc(r['boss'])}, greater gems {r['greater_gems']}, mastery {r['mastery']}, "
            f"questy {r['quests']}. Koniec (UTC): {r['end_utc']}.", "",
            f"- {r['bid_type']}: **{tc(r['bid'])} TC**, koszty dodatkowe: {r['cost_note']}"]
@@ -69,8 +74,8 @@ def block(r):
         out.append("- Nie wiadomo (lista na stronie ucięta): " + ", ".join(r["unknown_quests"]))
     if r["comps"]:
         out += ["", "Najbliższe **transakcje**:", "",
-                "| Postać | Data | Level | Sword | Charm | Cena TC |", "|---|---|---|---|---|---|"]
-        out += [f"| {s['name']} | {s['end']} | {s['level']} | {s['sword']} | {tc(s['charm'])} | "
+                f"| Postać | Data | Level | {r['weapon'].title()} | Charm | Cena TC |", "|---|---|---|---|---|---|"]
+        out += [f"| {s['name']} | {s['end']} | {s['level']} | {s[r['weapon']]} | {tc(s['charm'])} | "
                 f"{tc(s['price'])} |" for s in r["comps"]]
     if r["asking"]:
         out += ["", f"**Oferty niesprzedane** (nie wchodzą do wyceny): {r['asking']['n']} "
@@ -109,7 +114,8 @@ def backtest_stats(results):
 
 def print_backtest(valuator):
     from valuation import CLASSES, backtest
-    results = backtest(valuator.sales, levels=(700, 1000))
+    profiles = backtest(valuator.sales, levels=(700, 1000))
+    results = [r for r in profiles if r["sale"]["weapon"] == "sword"]
 
     def show(label, subset):
         if subset:
@@ -125,3 +131,5 @@ def print_backtest(valuator):
         show(f"od {cut}", [r for r in results if r["cut"] == cut])
     show("EK 800-900, sword 123+", [r for r in results if 800 <= r["sale"]["level"] <= 900
                                       and r["sale"]["sword"] >= 123])
+    show("EK 800-900, axe 123+", [r for r in profiles if r["sale"]["weapon"] == "axe"
+                                   and 800 <= r["sale"]["level"] <= 900 and r["sale"]["axe"] >= 123])

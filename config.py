@@ -28,6 +28,21 @@ LEVEL_FROM = int(_SETTINGS.get("level_from", 700))
 LEVEL_TO = int(_SETTINGS.get("level_to", 1500))
 MIN_SWORD = int(_SETTINGS.get("min_sword", 120))   # 0 = bez filtra po sword
 
+MIN_AXE = int(_SETTINGS.get("min_axe", 123))
+WEAPON = _SETTINGS.get("weapon", "axe")
+if WEAPON not in ("axe", "sword") or not (0 <= MIN_AXE <= 150 and 0 <= MIN_SWORD <= 150):
+    raise SystemExit("Sprawdź weapon, min_axe i min_sword w settings.json")
+
+
+def skill_limits():
+    return {"axe": MIN_AXE, "sword": MIN_SWORD}
+
+
+def qualified(details):
+    return [w for w, minimum in skill_limits().items()
+            if details.get(w) is not None and details[w] >= minimum]
+
+
 # Preferencje, wagi oceny i koszty są w weights.json
 
 # --- sieć ---

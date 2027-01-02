@@ -86,7 +86,11 @@ def score(x, valuation, gap_pct, can_transfer, w, hours=0, at_home=False):
         raw = (gap_pct / 100 - t["gap_zero"]) / (t["gap_full"] - t["gap_zero"])
         parts["price_gap"] = (clip(raw) * w["confidence_factor"][valuation["confidence"]]
                               * time_factor(hours, w["time_discount"]))
-    for key in ("level", "sword", "charm", "boss"):
+    # The existing sword target/weight is the common weapon curve. Count it once.
+    weapon = x.get("weapon", "sword")
+    if x.get(weapon) is not None:
+        parts["sword"] = curve(x[weapon], t["sword"])
+    for key in ("level", "charm", "boss"):
         if x.get(key) is not None:
             parts[key] = curve(x[key], t[key])
     if x.get("free_quests") is not None:  # ile z Soul War i Primal Ordeal czeka na zrobienie
@@ -113,4 +117,6 @@ def score(x, valuation, gap_pct, can_transfer, w, hours=0, at_home=False):
     if can_transfer is False:
         result = min(result, w["max_score_without_transfer"])
     coverage = 100 * sum(weights[k] for k in points) / total
+    if weapon == "axe" and "sword" in points:
+        points["axe"] = points.pop("sword")
     return round(result, 1), {k: round(v, 1) for k, v in points.items()}, round(coverage)
